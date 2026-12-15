@@ -1,3 +1,6 @@
+> **正在找 Windows 中文桌面版？** 请看 [FreeHand Plus 下载、截图与使用指南](README.md)。
+> 下文是微软 FreeHand v0.1.5 的上游说明，平台支持和安装步骤仅适用于上游版本。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">

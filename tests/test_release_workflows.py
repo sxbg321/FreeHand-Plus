@@ -84,10 +84,22 @@ def test_desktop_build_node_requirement_matches_the_toolchain_and_docs():
         source = (WORKFLOWS / workflow).read_text()
         assert re.search(r"node-version: [\"']22[\"']", source)
         assert not re.search(r"node-version: [\"']20[\"']", source)
-    for name in ("README.md", "README.zh-CN.md", "desktop/README.md"):
-        source = (ROOT / name).read_text()
+    for name in ("README.upstream.md", "README.zh-CN.md", "desktop/README.md"):
+        source = (ROOT / name).read_text(encoding="utf-8")
         assert "Node 22.12" in source
         assert "coming soon" in source and "Linux" in source
+    assert "Node.js 22.12" in (ROOT / "desktop/WINDOWS.md").read_text(encoding="utf-8")
+
+
+def test_plus_readme_links_matching_windows_package_and_checksums():
+    source = (ROOT / "README.md").read_text(encoding="utf-8")
+    links = dict(re.findall(r"^\[(\w+)\]: (\S+)$", source, re.MULTILINE))
+    release = "https://github.com/sxbg321/FreeHand-Plus/releases"
+    version = links["release"].split("/")[-1].removeprefix("v")
+    assert links["release"] == f"{release}/tag/v{version}"
+    assert links["zip"] == f"{release}/download/v{version}/FreeHand-Plus-{version}-win-x64.zip"
+    assert links["hash"] == f"{release}/download/v{version}/SHA256SUMS.txt"
+    assert "](desktop/WINDOWS.md)" in source
 
 
 def test_workflows_declare_least_privilege_permissions_and_pin_third_party_actions():

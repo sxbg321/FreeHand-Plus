@@ -76,8 +76,8 @@ def test_web_serves_the_same_brand_assets_that_ship_on_disk():
         assert data == (ROOT / "src/freehand/web" / name).read_bytes()
 
 
-def test_readme_references_both_updated_headers_with_a_shared_cache_version():
-    readme = (ROOT / "README.md").read_text()
+def test_upstream_readme_references_both_updated_headers_with_a_shared_cache_version():
+    readme = (ROOT / "README.upstream.md").read_text(encoding="utf-8")
     urls = re.findall(r'(?:srcset|src)="(docs/assets/readme-header-(?:light|dark)\.svg\?v=[^"]+)"', readme)
     assert len(urls) == 2
     assert {url.split("?")[0] for url in urls} == {
@@ -87,8 +87,20 @@ def test_readme_references_both_updated_headers_with_a_shared_cache_version():
     assert all((ROOT / url.split("?")[0]).is_file() for url in urls)
 
 
-def test_readme_shows_the_benchmark_chart_after_the_title():
-    readme = (ROOT / "README.md").read_text()
+def test_upstream_readme_shows_the_benchmark_chart_after_the_title():
+    readme = (ROOT / "README.upstream.md").read_text(encoding="utf-8")
     chart = "docs/assets/readme-header-benchmarks.png"
     assert readme.index("\n# Freehand\n") < readme.index(chart) < readme.index("\n## The idea\n")
     assert (ROOT / chart).is_file()
+
+
+def test_plus_readme_has_captioned_product_screenshots():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    images = re.findall(r"!\[([^\]]+)\]\((docs/assets/plus/[^)]+\.png)\)", readme)
+    assert {path for _, path in images} >= {
+        f"docs/assets/plus/{name}.png" for name in ("workspace", "providers", "model-import", "usage")
+    }
+    for caption, path in images:
+        assert caption.strip()
+        with (ROOT / path).open("rb") as image:
+            assert image.read(8) == b"\x89PNG\r\n\x1a\n"
