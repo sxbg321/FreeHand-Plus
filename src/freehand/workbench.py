@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
 import os
 import re
@@ -17,8 +18,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
-from freehand.runtime import auth
-from freehand.terminals import Terminal
+from freehand.runtime import auth, filelock, shell
+from freehand.terminals import Terminal, WindowsTerminal
 
 
 class WorkbenchError(ValueError):
@@ -78,6 +79,7 @@ def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
+                                **(shell.detached_options() if os.name == "nt" else {}),
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                                      "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
     except subprocess.TimeoutExpired:
@@ -159,15 +161,25 @@ def git_status(cwd: Path) -> dict:
             "remotes": git(root, "remote").splitlines(), "stashes": git(root, "stash", "list").splitlines()}
 
 
-def endpoint(value: Any) -> str:
+def endpoint(value: Any, *, allow_lan: bool = False) -> str:
     require(isinstance(value, str), "An endpoint must be a URL.")
     try:
         parsed = urlsplit(value)
+        parsed.port  # Reject a malformed port before passing the address to a client.
         require(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username
                 and not parsed.password and not parsed.query and not parsed.fragment,
                 "Use an http(s) endpoint without credentials, query parameters or fragments.")
-        require(parsed.scheme == "https" or parsed.hostname in ("127.0.0.1", "localhost", "::1"),
+        local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        if allow_lan and not local and parsed.scheme == "http":
+            try:
+                ip = ipaddress.ip_address(parsed.hostname)
+                local = ip.is_private and not (ip.is_link_local or ip.is_unspecified or ip.is_reserved)
+            except ValueError:
+                pass
+        require(parsed.scheme == "https" or local, "Use HTTPS for a public model endpoint." if allow_lan else
                 "Remote endpoints must use HTTPS. HTTP is allowed only on loopback.")
+    except WorkbenchError:
+        raise
     except ValueError:
         raise WorkbenchError("Invalid endpoint URL.") from None
     return value.rstrip("/")
@@ -223,7 +235,7 @@ def validate_advanced(values: dict) -> None:
             from freehand.runtime.compaction import validate
             validate(value)
         elif key == "api_base":
-            endpoint(value)
+            endpoint(value, allow_lan=values.get("provider") in ("openai-chat", "openai-responses"))
         elif key == "gateway":
             require(isinstance(value, dict)
                     and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
@@ -251,9 +263,12 @@ def validate_advanced(values: dict) -> None:
                     "Service tier must be a nonempty name, or null to leave it unspecified.")
         elif key in ("context_window", "max_output_tokens"):
             require(type(value) is int and 1 <= value <= 100_000_000, f"Invalid {key} token limit.")
+        elif key == "image_input":
+            require(type(value) is bool, "Image input must be true or false.")
         elif key == "model_options":
             require(isinstance(value, dict) and len(value) <= 200, "Model options must be an object of model IDs.")
-            allowed = {"context_window", "max_output_tokens", "reasoning_effort", "request_extra", "service_tier"}
+            allowed = {"context_window", "max_output_tokens", "reasoning_effort", "request_extra", "service_tier",
+                       "image_input"}
             for model, options in value.items():
                 require(isinstance(model, str) and 0 < len(model) <= 1000 and isinstance(options, dict)
                         and set(options) <= allowed, "Invalid model options.")
@@ -274,16 +289,12 @@ def validate_advanced(values: dict) -> None:
 
 def locked(path: Path) -> bool:
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
-            except BlockingIOError:
-                return True
-    except (ImportError, OSError):
-        pass
-    return False
+        with filelock.lock(path / ".state" / "session.lock", blocking=False, probe=True):
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
 
 
 class Workbench:
@@ -317,7 +328,7 @@ class Workbench:
 
     def idle_folder(self, cwd: Path, terminals: bool = False) -> None:
         if terminals:
-            require(not any(Path(t.cwd) == cwd.resolve() and t.process.poll() is None
+            require(not any(Path(t.cwd) == cwd.resolve() and t.running
                             for t in list(self.terminals.values())),
                     "Close terminals in this working folder before moving or removing it.", 409)
         for c in list(self.hub.controllers.values()):
@@ -486,14 +497,20 @@ class Workbench:
         return None
 
     def post(self, action: str, data: dict) -> dict:
-        if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
+        if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
+                      "connection-discover", "connection-probe", "limits-install"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
-        if action in ("connection", "connection-models"):
+        if action == "connection-probe":
+            from freehand.model_probe import probe
+            return probe(data)
+        if action in ("connection", "connection-models", "connection-discover"):
             from freehand import connections
+            if action == "connection-discover":
+                return connections.discover_openai(data)
             if action == "connection-models":
                 return connections.models(data, self.hub.cwd)
             return connections.mutate(data)
@@ -597,7 +614,8 @@ class Workbench:
                 command, name = data.get("command"), data.get("name")
                 require(command is None or (isinstance(command, str) and len(command) <= 4000),
                         "A script is one command line of up to 4000 characters.")
-                term = Terminal(cwd, c.dir.name)
+                terminal_class = WindowsTerminal if os.name == "nt" else Terminal
+                term = terminal_class(cwd, c.dir.name)
                 term.name = str(name)[:60] if isinstance(name, str) else ""
                 self.terminals[term.id] = term
                 if command:
@@ -617,7 +635,10 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if os.name == "nt":
+                os.startfile(cwd)
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
@@ -633,7 +654,8 @@ class Workbench:
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and Path(raw).expanduser().is_absolute(),
+                    "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)
@@ -767,7 +789,7 @@ class Workbench:
         raise WorkbenchError("Not found.", 404)
 
     def terminals_running(self) -> bool:
-        return any(t.process.poll() is None for t in list(self.terminals.values()))
+        return any(t.running for t in list(self.terminals.values()))
 
     def close(self) -> None:
         for term in list(self.terminals.values()):

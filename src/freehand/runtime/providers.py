@@ -202,6 +202,15 @@ def _text(parts: Any) -> str:
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
+def wire_items(agent: Any, provider: Any) -> list[dict[str, Any]]:
+    """A text-only model gets no image payload. Keep the original transcript for the next model."""
+    if agent.cfg.get("image_input") is not False:
+        return agent.items
+    items = [item.copy() for item in agent.items]
+    provider.strip_images(items, replacement="[Image omitted for this text-only model.]")
+    return items
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
@@ -267,7 +276,7 @@ class Responses:
         answered = {i.get("call_id") for i in items if i.get("type") == "function_call_output"}
         return [i.get("call_id") for i in items if i.get("type") == "function_call" and i.get("call_id") not in answered]
 
-    def strip_images(self, items: list[dict[str, Any]]) -> int:
+    def strip_images(self, items: list[dict[str, Any]], *, replacement: str = IMAGE_REMOVED) -> int:
         removed = 0
         for it in items:
             content = it.get("content")
@@ -277,7 +286,7 @@ class Responses:
             for part in content:
                 if isinstance(part, dict) and part.get("type") == "input_image":
                     removed += 1
-                    kept.append({"type": "input_text", "text": IMAGE_REMOVED})
+                    kept.append({"type": "input_text", "text": replacement})
                 else:
                     kept.append(part)
             it["content"] = kept
@@ -304,7 +313,7 @@ class Responses:
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items)]
+                 for it in self.sendable(wire_items(agent, self))]
         effort = cfg.get("reasoning_effort") or "medium"
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
@@ -500,6 +509,15 @@ def _abort_socket(sock: Any) -> None:
             sock.close()
         except OSError:
             pass
+    finally:
+        if os.name == "nt" and isinstance(sock, socket.socket):
+            # makefile() can keep a Winsock handle open after close(), with the HTTP worker still waiting on it.
+            try:
+                handle = sock.detach()
+                if handle != -1:
+                    socket.close(handle)
+            except OSError:
+                pass
 
 
 class _SocketTracker:
@@ -841,7 +859,7 @@ class Chat:
         return [c.get("id") for i in items if i.get("role") == "assistant" for c in i.get("tool_calls") or []
                 if c.get("id") not in answered]
 
-    def strip_images(self, items: list[dict[str, Any]]) -> int:
+    def strip_images(self, items: list[dict[str, Any]], *, replacement: str = IMAGE_REMOVED) -> int:
         removed = 0
         for it in items:
             if isinstance(it.get("content"), list):
@@ -849,7 +867,7 @@ class Chat:
                 for part in it["content"]:
                     if isinstance(part, dict) and part.get("type") in ("image_url", "input_image", "image"):
                         removed += 1
-                        new.append({"type": "text", "text": IMAGE_REMOVED})
+                        new.append({"type": "text", "text": replacement})
                     else:
                         new.append(part)
                 it["content"] = new
@@ -911,7 +929,7 @@ class Chat:
         mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
         messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
-        for it in self.normalize_images(agent.items):
+        for it in self.normalize_images(wire_items(agent, self)):
             role = it.get("role")
             if role == "assistant":
                 m = dict(it) if send_reasoning else {
@@ -973,8 +991,13 @@ class Chat:
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
             return out
         # A service that ignored "stream" answers with one JSON response, which must be a finished one.
-        return self.from_json(check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
+        result = self.from_json(check_json_reply(out, lambda d: bool(d.get("choices")) and isinstance(
             (d["choices"][0] or {}).get("message"), dict) and (d["choices"][0] or {}).get("finish_reason") is not None))
+        text = _plain(result["output"].get("content"))
+        if text and not result.get("refusal"):
+            agent._on_stream("response.output_text.delta", {"delta": text})
+            agent._on_stream("response.output_item.done", {})
+        return result
 
     def from_json(self, data: dict[str, Any]) -> dict[str, Any]:
         choice = (data.get("choices") or [{}])[0]
@@ -1004,6 +1027,8 @@ class Chat:
             "output_tokens_details": {"reasoning_tokens": int(
                 (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
         }
+        if details.get("cached_tokens") is None and u.get("prompt_cache_hit_tokens") is None:
+            out["input_tokens_details"]["cache_reported"] = False
         if isinstance(u.get("cost"), (int, float)):
             out["cost_usd"] = float(u["cost"])
         return out
@@ -1262,7 +1287,7 @@ class Anthropic:
         return [b.get("id") for i in items if i.get("role") == "assistant" and isinstance(i.get("content"), list)
                 for b in i["content"] if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") not in answered]
 
-    def strip_images(self, items: list[dict[str, Any]]) -> int:
+    def strip_images(self, items: list[dict[str, Any]], *, replacement: str = IMAGE_REMOVED) -> int:
         removed = 0
 
         def clean(content: list[Any]) -> list[Any]:
@@ -1271,7 +1296,7 @@ class Anthropic:
             for b in content:
                 if isinstance(b, dict) and b.get("type") == "image":
                     removed += 1
-                    out.append({"type": "text", "text": IMAGE_REMOVED})
+                    out.append({"type": "text", "text": replacement})
                 elif isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list):
                     out.append({**b, "content": clean(b["content"])})
                 else:
@@ -1405,7 +1430,7 @@ class Anthropic:
         model = cfg["model"]
         old = claude_name(model).startswith(NO_ADAPTIVE_THINKING)
         max_tokens = int(cfg.get("max_output_tokens") or (64000 if old else MAX_TOKENS))
-        messages = self.materialize_images(self.joined_results(self.sendable(agent.items)),
+        messages = self.materialize_images(self.joined_results(self.sendable(wire_items(agent, self))),
                                            cfg.get("workdir") or "/app")
         system = takes_system(model)
         # A system message must precede an assistant message or end the list. One that does not (the person's next
@@ -1496,7 +1521,8 @@ class Anthropic:
                 "refusal": (data.get("stop_details") or {"type": "refusal"}) if stop == "refusal" else None,
                 "input_transformations": data.get("input_transformations"),
                 "usage": {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
-                          "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
+                          "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written,
+                                                   "cache_reported": u.get("cache_read_input_tokens") is not None},
                           "output_tokens": int(u.get("output_tokens") or 0),
                           "output_tokens_details": {"reasoning_tokens": 0}}}
 
@@ -1553,7 +1579,7 @@ class Copilot(Chat):
                                   "modes, request_extra and max_output_tokens are not supported.")
         if self.bridge is None:
             self.bridge = copilot.Bridge()
-        body = {"model": cfg["model"], "prompt": agent.prompt, "items": agent.items, "tools": agent.tools,
+        body = {"model": cfg["model"], "prompt": agent.prompt, "items": wire_items(agent, self), "tools": agent.tools,
                 "effort": cfg.get("reasoning_effort")}
         agent.sending(body, "items")
         agent._last_transport = "copilot-sdk"

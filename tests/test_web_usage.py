@@ -116,3 +116,19 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
     chrome_page.eval(choose % "")
     chrome_page.wait_for(f"{total} === '$47.00'")
     assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+
+
+def test_last_call_meter_is_responsive_and_distinguishes_unknown_cache(client, chrome_page):
+    start(chrome_page, client, wb.create(client))
+    chrome_page.set_viewport(390, 800)
+    chrome_page.eval("""Object.assign(view.state, {model_calls: 1, context_tokens: 12288, context_window: 32768,
+        last_usage: {cached: 9216, output: 48, latency: 2}}); drawUsageMeter()""")
+    meter = "document.getElementById('model-meter')"
+    assert chrome_page.eval(f"[...{meter}.querySelectorAll('b')].map(b => b.textContent)") == [
+        "12,288 / 32,768 · 37.5%", "75%", "24 tok/s"]
+    assert chrome_page.eval(f"{meter}.scrollWidth <= {meter}.clientWidth")
+    for value, expected in [("null", "—"), ("0", "0%")]:
+        chrome_page.eval(f"view.state.last_usage.cached = {value}; drawUsageMeter()")
+        assert chrome_page.eval(f"{meter}.querySelectorAll('b')[1].textContent") == expected
+    chrome_page.eval("setState(null)")
+    assert chrome_page.eval(f"{meter}.hidden && !{meter}.textContent")

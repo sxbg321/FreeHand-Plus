@@ -2,6 +2,15 @@
 (() => {
   const zh = {
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
+    "API key": "API 密钥", "OpenAI compatible": "OpenAI 兼容", "Paste your API key": "粘贴 API 密钥",
+    "Invalid endpoint URL.": "接口地址格式有误。", "An endpoint must be a URL.": "请填写有效的 API 地址。",
+    "Use HTTPS for a public model endpoint.": "公网模型接口请使用 HTTPS。",
+    "Use an http(s) endpoint without credentials, query parameters or fragments.":
+      "请填写 HTTP 或 HTTPS 地址，地址中不要包含凭据、查询参数或片段。",
+    "Invalid API key.": "API 密钥格式无效。",
+    "This model is set to text only. Choose a model that accepts images or remove the images.":
+      "当前模型设为仅文本。请选择支持识图的模型，或移除图片后再发送。",
+    "The request failed.": "请求失败。",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
     "Override model ID": "覆盖模型 ID", "Override reasoning_effort": "覆盖推理强度",
     "Override context_window": "覆盖上下文窗口", "Override max_output_tokens": "覆盖输出 Token 上限",
@@ -38,6 +47,7 @@
     "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
     "Local file": "本地文件", "Attached files": "附件",
     "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
+    "now": "刚刚",
     "Ask anything, or describe a task": "问个问题，或描述你想完成的任务",
     "Each conversation has its own local folder": "每个会话都有自己的本地工作目录",
     "General": "通用", "Tools & connections": "工具与连接", "Workspace & data": "工作区与数据",

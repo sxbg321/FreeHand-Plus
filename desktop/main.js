@@ -16,32 +16,36 @@ const ICON = path.join(__dirname, "build", "icon.png");
 const DOCK_ICON = path.join(__dirname, "build", "icon-mac.png");
 const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehandDevelopment);
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
+const WINDOWS = process.platform === "win32";
+const CLI = WINDOWS ? "freehand.exe" : "freehand";
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
+const INSTALL = WINDOWS ? "Extract the complete Freehand Windows archive again."
+  : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
+let desktopLanguage = null;
+const t = (en, zh) => desktopLanguage === "zh" ? zh : en;
 
 // An app started from the Finder or a launcher does not get the shell's PATH, so the usual install locations are
 // looked at too. FREEHAND_BIN names the command outright.
 function findFreehand() {
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
   if (!app.isPackaged) {
-    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
-      process.platform === "win32" ? "freehand.exe" : "freehand");
+    const local = path.join(__dirname, "..", ".venv", WINDOWS ? "Scripts" : "bin", CLI);
     try { fs.accessSync(local, fs.constants.X_OK); return local; } catch { /* use the installed CLI */ }
   }
-  const bundled = path.join(process.resourcesPath || __dirname, "freehand", "freehand");
+  const bundled = path.join(process.resourcesPath || __dirname, "freehand", CLI);
   try { fs.accessSync(bundled, fs.constants.X_OK); return bundled; } catch { /* development checkout */ }
   const chosen = readState().cli;
   if (chosen) { try { fs.accessSync(chosen, fs.constants.X_OK); return chosen; } catch { /* moved */ } }
   const dirs = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"),
                 "/opt/homebrew/bin", "/usr/local/bin"];
   for (const dir of dirs) {
-    const candidate = path.join(dir, "freehand");
+    const candidate = path.join(dir, CLI);
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
       return candidate;
@@ -87,17 +91,34 @@ const selectedFolder = () => {
 const lastFolder = () => selectedFolder() || os.homedir();
 const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) remember({ folder }); };
 
+function serviceEnvironment() {
+  if (!WINDOWS) return process.env;
+  const env = { ...process.env, PYTHONUTF8: "1" };
+  const python = path.join(process.resourcesPath, "python");
+  if (app.isPackaged && fs.existsSync(path.join(python, "python.exe"))) {
+    const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path") || "Path";
+    const dirs = (env[pathKey] || "").split(path.delimiter).filter(Boolean);
+    const insert = dirs.findIndex(dir => /[\\/]WindowsApps[\\/]?$/i.test(dir));
+    dirs.splice(insert < 0 ? dirs.length : insert, 0, python);
+    env[pathKey] = dirs.join(path.delimiter);
+  }
+  return env;
+}
+
 // Resolves to the page's address and whether a busy older build is still serving it.
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
-    const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
+    const run = spawn(bin, ["web", "--background"], {
+      cwd: lastFolder(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+      env: serviceEnvironment(),
+    });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
-    run.stdout.on("data", (chunk) => { out += chunk; });
-    run.stderr.on("data", (chunk) => { err = (err + chunk).slice(-4000); });
-    run.on("exit", (code) => {
+    run.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
+    run.stderr.setEncoding("utf8").on("data", (chunk) => { err = (err + chunk).slice(-4000); });
+    run.on("close", (code) => {
       clearTimeout(timer);
       try {
         const server = JSON.parse(out.split("\n")[0]);
@@ -155,7 +176,8 @@ function showServiceUpdate() {
 const tell = (name, value) => { if (win) win.webContents.send("command", name, value); };
 
 async function pickFolder() {
-  const picked = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"] });
+  const picked = await dialog.showOpenDialog(win, { title: t("Open project folder", "打开项目文件夹"),
+    buttonLabel: t("Select folder", "选择文件夹"), properties: ["openDirectory", "createDirectory"] });
   if (picked.canceled || !picked.filePaths.length) return null;
   rememberFolder(picked.filePaths[0]);
   return picked.filePaths[0];
@@ -163,43 +185,51 @@ async function pickFolder() {
 
 function buildMenu() {
   const mac = process.platform === "darwin";
-  const shortcuts = readState().shortcuts || {};
+  const state = readState();
+  desktopLanguage ??= state.language || (WINDOWS ? "zh" : "en");
+  const shortcuts = state.shortcuts || {};
   const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
-  const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
+  const role = (name, label) => ({ role: name, ...(desktopLanguage === "zh" ? { label } : {}) });
+  const settings = { label: t("Settings…", "设置…"), accelerator: accelerator("settings", "Mod+,"),
+    click: () => tell("settings") };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu", submenu: [{ role: "about" }, { type: "separator" }, settings,
                                              { type: "separator" }, { role: "hide" }, { role: "hideOthers" },
                                              { role: "unhide" }, { type: "separator" }, { role: "quit" }] }] : []),
-    { label: "File", submenu: [
-      { label: "New Session", accelerator: accelerator("new", "Mod+N"), click: () => tell("new") },
-      { label: "Open Folder…", accelerator: "CmdOrCtrl+O",
+    { label: t("File", "文件"), submenu: [
+      { label: t("New Session", "新建会话"), accelerator: accelerator("new", "Mod+N"), click: () => tell("new") },
+      { label: t("Open Folder…", "打开文件夹…"), accelerator: "CmdOrCtrl+O",
         click: async () => { const folder = await pickFolder(); if (folder) tell("folder", folder); } },
-      { label: "Go Anywhere…", accelerator: accelerator("switcher", "Mod+K"), click: () => tell("find") },
-      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, { role: "quit" }]),
+      { label: t("Go Anywhere…", "快速跳转…"), accelerator: accelerator("switcher", "Mod+K"),
+        click: () => tell("find") },
+      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, role("quit", "退出")]),
     ] },
-    { label: "Edit", submenu: [
-      { role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" },
-      { role: "paste" }, { role: "selectAll" }, { type: "separator" },
+    { label: t("Edit", "编辑"), submenu: [
+      role("undo", "撤销"), role("redo", "重做"), { type: "separator" }, role("cut", "剪切"), role("copy", "复制"),
+      role("paste", "粘贴"), role("selectAll", "全选"), { type: "separator" },
       // Electron has no find of its own: the page's looks through the conversation, folded work included
-      { label: "Find…", accelerator: "CmdOrCtrl+F", click: () => tell("findtext") },
-      { label: "Find Next", accelerator: "CmdOrCtrl+G", click: () => tell("findnext") },
-      { label: "Find Previous", accelerator: "CmdOrCtrl+Shift+G", click: () => tell("findprev") },
+      { label: t("Find…", "查找…"), accelerator: "CmdOrCtrl+F", click: () => tell("findtext") },
+      { label: t("Find Next", "查找下一项"), accelerator: "CmdOrCtrl+G", click: () => tell("findnext") },
+      { label: t("Find Previous", "查找上一项"), accelerator: "CmdOrCtrl+Shift+G", click: () => tell("findprev") },
     ] },
-    { label: "View", submenu: [
-      ...[["files", "Files", "Alt+1"], ["git", "Git", "Alt+2"], ["terminal", "Terminal", "Alt+3"],
-        ["tasks", "Inbox", "Alt+4"], ["health", "Service Health", "Alt+5"]].map(([key, label, fallback]) => ({
-          label, accelerator: accelerator(key, fallback), click: () => tell("workbench", key),
+    { label: t("View", "视图"), submenu: [
+      ...[["files", "Files", "文件", "Alt+1"], ["git", "Git", "Git", "Alt+2"],
+        ["terminal", "Terminal", "终端", "Alt+3"], ["tasks", "Inbox", "活动", "Alt+4"],
+        ["health", "Service Health", "服务状态", "Alt+5"]].map(([key, en, zh, fallback]) => ({
+          label: t(en, zh), accelerator: accelerator(key, fallback), click: () => tell("workbench", key),
         })),
-      { type: "separator" }, { label: "Toggle Sidebar", accelerator: accelerator("sidebar", "Mod+B"),
+      { type: "separator" }, { label: t("Toggle Sidebar", "显示或隐藏侧栏"), accelerator: accelerator("sidebar", "Mod+B"),
         click: () => tell("sidebar") },
-                               { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" },
+                               { type: "separator" }, role("reload", "重新加载"), role("toggleDevTools", "开发者工具"),
                                { type: "separator" },
-                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
-                               { type: "separator" }, { role: "togglefullscreen" }] },
-    { role: "windowMenu" },
-    { label: "Help", submenu: [
-      { label: "Service Health & Recovery", click: () => tell("workbench", "health") },
-      { label: "Check for Updates…", click: async () => {
+                               role("resetZoom", "恢复默认缩放"), role("zoomIn", "放大"), role("zoomOut", "缩小"),
+                               { type: "separator" }, role("togglefullscreen", "切换全屏")] },
+    desktopLanguage === "zh" && WINDOWS ? { label: "窗口", submenu: [
+      role("minimize", "最小化"), role("zoom", "最大化或恢复"), role("close", "关闭窗口"),
+    ] } : { role: "windowMenu" },
+    { label: t("Help", "帮助"), submenu: [
+      { label: t("Service Health & Recovery", "服务状态与恢复"), click: () => tell("workbench", "health") },
+      { label: t("Check for Updates…", "检查更新…"), click: async () => {
         const result = await checkUpdates();
         dialog.showMessageBox(win, { type: "info", message: result.message });
       } },
@@ -214,7 +244,7 @@ function createWindow(url) {
     width: bounds.width || 1280, height: bounds.height || 860, x: bounds.x, y: bounds.y, minWidth: 420,
     // shown once the page has drawn its first frame, never as an empty window first; until then, and while it is
     // resized, the window is the colour of the system's appearance
-    minHeight: 480, show: false, title: "Freehand", icon: ICON,
+    minHeight: 480, show: false, title: WINDOWS ? "Freehand Windows" : "Freehand", icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
     // on macOS the page draws its own top edge and the window's buttons sit in the sidebar
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
@@ -322,6 +352,12 @@ ipcMain.on("attention", (event) => {                 // a turn ended while the p
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
 // reporting nothing, as if it had passed (and bring the open app's window forward).
+if (WINDOWS) {
+  app.setAppUserModelId("org.freehand.windows.preview");
+  const profile = process.env.FREEHAND_DESKTOP_PROFILE || path.join(app.getPath("appData"), "Freehand Windows");
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath("userData", profile);
+}
 if (SMOKE) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "freehand-smoke-")));
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -403,10 +439,11 @@ async function launchWithRecovery() {
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
-    const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
-      message: "The local service could not start",
-      detail: error + "\n\nConversations and credentials were not removed.",
-      buttons: ["Retry", "Choose CLI…", "Open data folder", "Installation help", "Quit"], defaultId: 0, cancelId: 4 });
+    const answer = await dialog.showMessageBox({ type: "error", title: t("Freehand recovery", "Freehand 恢复"),
+      message: t("The local service could not start", "本地服务未能启动"),
+      detail: error + "\n\n" + t("Conversations and credentials were not removed.", "会话与凭据仍保存在本机。"),
+      buttons: [t("Retry", "重试"), t("Choose CLI…", "选择命令行程序…"), t("Open data folder", "打开数据文件夹"),
+        t("Installation help", "安装帮助"), t("Quit", "退出")], defaultId: 0, cancelId: 4 });
     if (answer.response === 4) { app.quit(); return; }
     if (answer.response === 1) {
       const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
@@ -450,6 +487,8 @@ ipcMain.handle("ack-ui-state", (event, changes) => {
 });
 let installedUpdates = null;
 async function checkUpdates() {
+  if (WINDOWS) return { message: t("This Windows preview is updated by replacing its extracted folder.",
+    "将新版本解压到另一个文件夹即可试用，原有设置和会话会继续保留。") };
   if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
   if (!installedUpdates) {
     const metadata = require("./package.json");
@@ -476,6 +515,13 @@ async function checkUpdates() {
 ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   return checkUpdates();
+});
+ipcMain.handle("set-language", (event, language) => {
+  if (!trusted(event) || !["en", "zh"].includes(language)) throw new Error("Invalid language request.");
+  if (desktopLanguage === language) return;
+  desktopLanguage = language;
+  remember({ language });
+  buildMenu();
 });
 
 ipcMain.handle("set-shortcuts", (event, keys) => {

@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+from pathlib import Path
+import shlex
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -17,6 +21,7 @@ import freehand
 from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
                    say, send_sse, transcript)
 
+PYTHON = f"{shlex.quote(Path(sys.executable).as_posix())} -X utf8" if os.name == "nt" else "python3"
 
 def serve(handler_cls):
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
@@ -127,9 +132,9 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
         srv.close()
     sent = srv.requests[0]["instructions"]
     assert "{transcript_path}" not in sent and "{image_part}" not in sent
-    assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
+    assert f"Your editable context is stored in {(h / 'transcript.json').as_posix()}." in sent
     assert (f"so you can stay more focused and do better work. To view an image, add it as an input_image part to "
-            f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
+            f"{(h / 'transcript.json').as_posix()}; you will see it on the next turn.") in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
@@ -212,7 +217,7 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
         # Keep the complete first stage; replace only the second stage with a summary.
         keep = len(srv.requests[1]["input"])
         command = "\n".join([
-            "python3 - <<'PY'",
+            f"{PYTHON} - <<'PY'",
             "import json, os",
             "from pathlib import Path",
             "h = Path(os.environ['FREEHAND_SESSION'])",
@@ -291,7 +296,7 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
 def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
     requests = []
     edit = "\n".join([
-        "python3 - <<'PY'",
+        f"{PYTHON} - <<'PY'",
         "import json, os",
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
@@ -377,7 +382,7 @@ def test_unhandled_runtime_error_is_recorded_as_stopped(tmp_path):
 
 # ---- tools ----------------------------------------------------------------------------------------------------------- #
 IMAGE_INTO_TRANSCRIPT = "\n".join([
-    "python3 - <<'PY'",
+    f"{PYTHON} - <<'PY'",
     "import base64, json, os",
     "from pathlib import Path",
     "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",

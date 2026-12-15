@@ -390,7 +390,7 @@ const when = (ts) => {
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
+const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || "/";
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
 const effortName = (effort, offered) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
@@ -1155,7 +1155,9 @@ function filesChip(ev) {
   const deleted = ev.files.reduce((n, f) => n + (f.deleted || 0), 0);
   const chip = el("button", "chip files");
   chip.type = "button";
-  chip.append(icon("pencil"), el("span", "", plural(ev.files.length, "file") + " changed"),
+  const summary = document.documentElement.lang === "zh-CN" ? ev.files.length + " 个文件有改动"
+    : plural(ev.files.length, "file") + " changed";
+  chip.append(icon("pencil"), el("span", "", summary),
               el("span", "plus", `+${added}`), el("span", "minus", `−${deleted}`));
   chip.addEventListener("click", () => showChanges(ev.commit, ev.to));
   return chip;
@@ -2772,7 +2774,43 @@ function drawModel() {
   chip.hidden = !from.model;
 }
 
+function drawUsageMeter() {
+  const st = view.state, meter = $("model-meter"), last = st?.last_usage;
+  meter.hidden = !st?.model_calls;
+  if (meter.hidden) { meter.replaceChildren(); return; }
+  const zh = document.documentElement.lang === "zh-CN";
+  const fmt = (n) => n.toLocaleString(zh ? "zh-CN" : "en-US", { maximumFractionDigits: 1 });
+  const pct = (n) => n > 0 && n < .0005 ? "<0.1%" : fmt(n * 100) + "%";
+  const used = st.context_tokens, max = st.context_window;
+  const metric = (title, number, explanation) => {
+    const node = el("span", "meter-item");
+    node.append(el("span", "", title), el("b", "", number));
+    node.title = explanation;
+    return node;
+  };
+  const amount = used ? fmt(used) + (max ? " / " + fmt(max) + " · " + pct(used / max) : "") : "—";
+  const context = metric(zh ? "上下文" : "Context", amount,
+    zh ? "最近一次请求的输入 Token 数 / 上下文上限" : "Last request input tokens / context window");
+  const track = el("span", "meter-track"), bar = el("i");
+  if (max && used) {
+    bar.style.width = Math.min(100, 100 * used / max) + "%";
+    if (used / max >= .8) bar.style.background = used / max >= .95 ? "var(--red)" : "var(--amber)";
+    track.append(bar);
+    context.prepend(track);
+  }
+  const cached = last?.cached, known = used > 0 && cached != null;
+  const cache = metric(zh ? "缓存命中率" : "Cache hit", known ? pct(cached / used) : "—",
+    known ? (zh ? "最近一次请求命中的输入 Token" : "Last request cached tokens") + "  " + fmt(cached) + " / " + fmt(used)
+      : zh ? "服务未返回缓存用量" : "Cache usage unavailable");
+  const speed = metric(zh ? "生成速度" : "Speed",
+    last?.latency > 0 && last.output > 0 ? fmt(last.output / last.latency) + " tok/s" : "—",
+    (zh ? "最近一次输出 Token ÷ 请求总耗时（含首字等待）" : "Last output tokens / request time including first token")
+      + (last?.latency ? " · " + fmt(last.output) + " / " + fmt(last.latency) + " s" : ""));
+  meter.replaceChildren(context, cache, speed);
+}
+
 function hint() {
+  drawUsageMeter();
   const busy = view.state && view.state.busy;
   const stopping = busy && view.state && view.state.stopping;
   const left = stopping ? "Stopping…"

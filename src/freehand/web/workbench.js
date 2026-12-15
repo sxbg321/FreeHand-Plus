@@ -6,7 +6,9 @@
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
-  const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
+  const preferredLanguage = desktop?.platform === "win32" ? "zh" : "en";
+  const prefs = { language: preferredLanguage, font: "system", size: 14, density: "comfortable",
+    ...recall("freehand.appearance", {}) };
   // The active language may change after the startup preferences were loaded.
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
@@ -102,6 +104,26 @@
     if (change) node.addEventListener("change", () => change(node.value));
     return node;
   };
+  const imageInputPicker = (value, change) => {
+    const node = select([["", tr("Automatic", "自动")], ["true", tr("Accepts images", "支持识图")],
+      ["false", tr("Text only", "仅文本")]], typeof value === "boolean" ? String(value) : "", change);
+    node.setAttribute("aria-label", tr("Image input", "图片输入"));
+    return node;
+  };
+  const imageInputDetail = (value) => value === true
+    ? tr("The service lists this model as accepting images.", "服务标注此模型支持图片输入。")
+    : value === false ? tr("The service lists this model as text only.", "服务标注此模型仅支持文本。")
+      : tr("The service did not publish image support. Choose a setting if you know it.",
+        "服务未公布图片能力。已知该模型是否支持识图时，可以手动选择。");
+  const setImageInput = (config, id, value) => {
+    const options = Object.assign(Object.create(null), config.model_options);
+    const model = { ...options[id] };
+    if (value) model.image_input = value === "true";
+    else delete model.image_input;
+    if (Object.keys(model).length) options[id] = model;
+    else delete options[id];
+    return Object.keys(options).length ? options : null;
+  };
   const request = (name, data = {}, sid = view.session) => {
     const query = new URLSearchParams({ ...(sid ? { session: sid } : {}), ...data });
     return api(`/api/workbench/${name}?${query}`);
@@ -121,6 +143,7 @@
     .forEach((node) => node.updateCheck());
   const discoveryMessage = (error) => {
     const messages = {
+      probe_empty: "未收到有效文本，请检查模型、协议或推理输出限制。",
       discovery_unauthorized: "认证失败（HTTP 401），请检查 API 密钥或重新登录。",
       discovery_forbidden: "访问被拒绝（HTTP 403），请检查凭据权限。",
       discovery_unsupported: "未找到模型列表接口或接口不受支持，请检查地址；仍可手动填写模型 ID。",
@@ -128,6 +151,8 @@
       discovery_credentials: "凭据不可用，请检查密钥变量或重新登录。",
       discovery_signin: "无法刷新登录，请检查网络或重新登录。",
       discovery_network: "无法访问服务，请检查地址、网络和 TLS 证书。",
+      discovery_invalid: "地址返回的内容不是 OpenAI 模型列表。请检查 API 地址。",
+      discovery_too_large: "服务返回的模型列表超出大小上限。",
       discovery_unknown: "无法加载模型列表，服务可能不支持此功能；仍可手动填写模型 ID。",
     };
     return tr(error.message, messages[error.code]);
@@ -215,7 +240,7 @@
     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
   }
   async function saveAs(path, sid) {
-    const name = path.split("/").pop();
+    const name = baseName(path);
     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
@@ -561,7 +586,7 @@
         }
         // the folder as the steps from the top one, each a way back up
         const steps = [];
-        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split("/").filter(Boolean) : [];
+        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split(/[\\/]/).filter(Boolean) : [];
         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
           const target = [data.root, ...inside.slice(0, i)].join("/");
@@ -1300,9 +1325,64 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
-      const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
-        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
-        ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
+      const mainland = { deepseek: "DeepSeek", "qwen-cn": "通义千问 · 百炼", "kimi-cn": "月之暗面 · Kimi",
+        zhipu: "智谱 · GLM", "minimax-cn": "MiniMax 国内版", siliconflow: "硅基流动",
+        volcengine: "火山方舟 · 豆包", hunyuan: "腾讯混元" };
+      const common = ["custom", "chatgpt", "ollama", "lmstudio"];
+      const first = [...common, ...Object.keys(mainland)];
+      const ordered = [...first.map((id) => data.presets.find((p) => p.id === id)).filter(Boolean),
+        ...data.presets.filter((p) => !first.includes(p.id))];
+      const serviceName = (p) => tr(p.name, mainland[p.id]);
+      const testPanel = (getTarget, saved = false) => {
+        const note = tr("Each test calls this model once and may incur charges. Vision uses a generated color chart.",
+          "每次测试会调用一次模型，可能计费。识图测试只发送随机生成的色块图。");
+        const result = el("span", "probe-result");
+        result.setAttribute("role", "status");
+        let revision = 0;
+        const reset = () => { revision++; result.textContent = ""; };
+        const run = async (kind) => {
+          const version = ++revision, target = getTarget();
+          const show = (message, tone = "") => {
+            if (version !== revision || !result.isConnected) return;
+            result.textContent = message;
+            result.dataset.tone = tone;
+          };
+          if (!saved && (!target.api_base || !target.model)) {
+            show(tr("Enter an address and model ID.", "请先填写地址并选择模型。"), "warn");
+            return;
+          }
+          for (const node of [connect, vision]) node.disabled = true;
+          show(kind === "vision" ? tr("Checking image recognition…", "正在验证色块顺序…")
+            : tr("Waiting for a reply…", "正在等待模型回复…"));
+          try {
+            const r = await post("connection-probe", { ...target, kind });
+            if (r.error_status) {
+              const code = r.error_status;
+              const reason = [401, 403].includes(code) ? tr("Check the key and permissions.", "请检查密钥与权限。")
+                : code === 429 ? tr("Check quota and rate limits.", "请检查额度或稍后重试。")
+                  : tr("Check address, model and input support.", "请检查地址、模型和输入类型。");
+              show("HTTP " + code + " · " + reason, "warn");
+            } else {
+              const verdict = !r.passed ? tr("Image order mismatch. Try again.", "色块顺序不符，未确认识图能力，可重试。")
+                : kind === "vision" ? tr("Vision verified", "识图验证通过") : tr("Connected", "连接成功");
+              show(verdict + " · " + tr("Round trip ", "往返耗时 ") + r.latency_ms + " ms",
+                r.passed ? "ok" : "warn");
+            }
+          } catch (error) {
+            show(discoveryMessage(error), "warn");
+          } finally {
+            for (const node of [connect, vision]) node.disabled = false;
+          }
+        };
+        const connect = button(tr("Test connection", "测试连接"), () => run("text"));
+        const vision = button(tr("Test vision", "测试识图"), () => run("vision"));
+        const buttons = el("div", "wb-row");
+        buttons.append(connect, vision);
+        const panel = card(tr("Model test", "模型测试"), note, buttons, result);
+        panel.classList.add("probe-card");
+        if (saved) panel.classList.add("conn-sub");
+        return { panel, reset };
+      };
       // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
       // the endpoint left beside it
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
@@ -1343,7 +1423,8 @@
         if (current) {
           const [tone, said] = state(current);
           const words = el("div", "what");
-          const id = modelOf(current), title = el("b", "raw", id ? modelLabel(id) : current.name);
+          const id = modelOf(current);
+          const title = el("b", "raw", id ? current.config.model_catalog?.[id]?.name || modelLabel(id) : current.name);
           title.title = id;
           words.append(el("span", "eyebrow", tr("New conversations use", "新会话将使用")), title,
             el("span", `status ${tone}`, [current.name, modelSource(id), said].filter(Boolean).join(" · ")));
@@ -1477,7 +1558,7 @@
           const fallback = p.default_model ? nameOf(p.default_model) : "";
           option("", fallback ? tr(`Service default (${fallback})`, `服务默认（${fallback}）`)
             : tr("Service default", "服务默认"));
-          names.forEach((n) => option(n, nameOf(n)));
+          names.forEach((n) => option(n, p.config.model_catalog?.[n]?.name || nameOf(n)));
           option("\u0000other", tr("Other model…", "其他模型…"));
           picker.value = currentModel;
         };
@@ -1510,6 +1591,25 @@
         const modelDetail = el("span");
         modelCard.querySelector(".what").append(modelDetail);
         rows.push(modelCard);
+        const imageModel = currentModel || p.default_model;
+        if (imageModel) {
+          const setting = p.config.model_options?.[imageModel]?.image_input;
+          const imageInput = imageInputPicker(setting, guard(async (value) => {
+            try {
+              imageInput.disabled = true;
+              await save(p, { model_options: setImageInput(p.config, imageModel, value) });
+              toast(tr("Image setting saved", "识图设置已保存"));
+            } catch (error) {
+              imageInput.value = typeof setting === "boolean" ? String(setting) : "";
+              throw error;
+            } finally { imageInput.disabled = false; }
+          }));
+          rows.push(sub(tr("Image input", "图片输入"), imageInputDetail(p.config.model_catalog?.[imageModel]?.image_input),
+            imageInput));
+          if (!p.config.gateway && !signs(p) && p.config.auth !== "google" && p.credential?.ready) {
+            rows.push(testPanel(() => ({ id: p.id }), true).panel);
+          }
+        }
         // Models: the list this connection's pickers offer. Saved names and names the last check found are shown
         // (plus names typed below); ticking only edits a per-connection draft, so nothing is fetched or redrawn.
         const modelsCard = sub(tr("Model list", "模型列表"), "");
@@ -1702,7 +1802,13 @@
           nodes.push(heading(tr("Add a connection", "添加连接"), ...(cancel ? [cancel] : [])),
             text(tr("Choose the service you have an account with.", "选择你有账户的服务。")));
           const grid = el("div", "service-grid");
+          let other = false;
           for (const preset of ordered) {
+            if (preset.id === "deepseek" || (!other && !first.includes(preset.id))) {
+              other = preset.id !== "deepseek";
+              grid.append(el("h4", "service-group", other ? tr("More providers", "更多服务")
+                : tr("Mainland China", "国内常用服务")));
+            }
             const tile = el("button", "service-tile");
             tile.type = "button";
             tile.dataset.service = preset.id;
@@ -1713,7 +1819,8 @@
                   : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
                     : tr("API key", "API 密钥");
             const words = el("span", "words");
-            words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
+            const title = preset.id === "chatgpt" ? "ChatGPT" : serviceName(preset).replace(/ \(local\)$/, "");
+            words.append(el("b", "", title),
               el("span", "", hint));
             tile.append(preset.id === "custom" ? brandTile([], preset.name.slice(0, 1))
               : serviceTile(preset.id, preset.name.slice(0, 1)), words);
@@ -1727,12 +1834,16 @@
         const back = button(tr("Other services", "选择其他服务"), () => { modelsView.adding = "pick"; draw(); },
           "quiet-btn back-link");
         back.prepend(icon("back"));
-        const name = preset.id === "chatgpt" ? "ChatGPT" : preset.id === "custom" ? "" : preset.name;
+        const name = preset.id === "chatgpt" ? "ChatGPT" : preset.id === "custom" ? "" : serviceName(preset);
         nodes.push(back, heading(tr(`Connect ${name || "a compatible service"}`,
           `连接 ${name || "兼容服务"}`), ...(cancel ? [cancel] : [])));
         const rows = [];
         const config = { ...preset.config };
         const fieldsOf = {};
+        const domestic = Object.hasOwn(mainland, preset.id);
+        const importing = domestic || ["custom", "ollama", "lmstudio"].includes(preset.id);
+        const compatible = () => importing && config.provider !== "anthropic";
+        const presetRef = domestic ? { preset: preset.id } : {};
         const named = textBox(name, "text", tr("e.g. Work gateway", "例如：工作网关"));
         named.setAttribute("aria-label", tr("Name", "名称"));
         if (preset.id === "custom") {
@@ -1741,13 +1852,31 @@
           fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
           rows.push(card(tr("Address", "地址"), tr("The service's API address, usually ending in /v1.",
             "服务的 API 地址，通常以 /v1 结尾。"), fieldsOf.api_base));
-          const speaks = seg([["openai-chat", tr("OpenAI compatible", "OpenAI 兼容")], ["anthropic", "Anthropic"]],
-            config.provider, (v) => {
-              config.provider = v;
-              speaks.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.value === v));
-            });
-          speaks.querySelectorAll("button").forEach((b, i) => { b.dataset.value = ["openai-chat", "anthropic"][i]; });
-          rows.push(card(tr("Speaks", "接口类型"), "", speaks));
+          const protocols = [["openai-chat", "Chat Completions"], ["openai-responses", "Responses"],
+            ["anthropic", "Anthropic"]];
+          let protocolChosen = false;
+          const speaks = select(protocols, config.provider, (value) => {
+            protocolChosen = true;
+            config.provider = value;
+            invalidateImport();
+          });
+          fieldsOf.api_base.addEventListener("input", () => {
+            if (protocolChosen) return;
+            const address = fieldsOf.api_base.value.trim();
+            config.provider = /\/responses\/?$/i.test(address) ? "openai-responses" : "openai-chat";
+            speaks.value = config.provider;
+          });
+          speaks.setAttribute("aria-label", tr("Protocol", "接口协议"));
+          rows.push(card(tr("Protocol", "接口协议"),
+            tr("Most OpenAI-compatible gateways use Chat Completions.", "大多数 OpenAI 兼容网关使用 Chat Completions。"),
+            speaks));
+        } else if (domestic) {
+          fieldsOf.api_base = textBox(config.api_base, "url");
+          fieldsOf.api_base.readOnly = true;
+          fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
+          rows.push(card(tr("Address", "地址"), preset.id === "volcengine"
+            ? tr("Use your model or endpoint ID.", "可输入已开通的模型 ID 或推理接入点 ID。")
+            : "Chat Completions", fieldsOf.api_base));
         } else if (config.auth === "none") {
           fieldsOf.api_base = textBox(config.api_base || "", "url", "http://localhost…");
           fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
@@ -1777,17 +1906,153 @@
         }
         const key = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
         key.autocomplete = "new-password";
-        key.setAttribute("aria-label", "API key");
+        key.setAttribute("aria-label", tr("API key", "API 密钥"));
         if (config.auth === "api_key") {
           const known = data.items.find((p) => p.config.api_key_env && p.config.api_key_env === config.api_key_env
             && p.credential?.ready);
-          rows.push(card(tr("API key", "API 密钥"), known ? tr("Already on this computer; leave empty to use it.",
+          rows.push(card(tr("API key", "API 密钥"), preset.id === "custom"
+            ? tr("Leave empty if the service does not require a key.", "服务无需认证时可留空。")
+            : known ? tr("Already on this computer; leave empty to use it.",
             "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
             `在你的 ${name || "服务"} 账户中获取。`), key));
         }
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
         if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
           preset.signin || tr("Found on this computer; requests are signed with it.", "已在本机找到，请求将用它签名。")));
+        let discovered = null, revision = 0;
+        const status = el("span", "connection-check-status");
+        status.setAttribute("role", "status");
+        const model = textBox(config.model || "", "text", tr("Enter a model ID manually", "也可手动输入模型 ID"));
+        model.setAttribute("aria-label", tr("Model ID", "模型 ID"));
+        model.maxLength = 200;
+        const imageInput = imageInputPicker(null);
+        const imageDetail = el("span", "model-import-detail");
+        const list = select([], "", (value) => {
+          tests.reset();
+          model.value = value;
+          imageInput.value = "";
+          renderMetadata();
+          void readModelDetails();
+        });
+        list.setAttribute("aria-label", tr("Discovered models", "已获取的模型"));
+        list.hidden = true;
+        const detail = el("span", "model-import-detail");
+        const renderMetadata = () => {
+          const meta = discovered?.metadata?.[model.value.trim()];
+          const count = (n) => n.toLocaleString(document.documentElement.lang);
+          detail.textContent = [
+            meta?.context_window && tr(`Context ${count(meta.context_window)}`, `上下文 ${count(meta.context_window)}`),
+            meta?.max_output_tokens && tr(`Output limit ${count(meta.max_output_tokens)}`,
+              `输出上限 ${count(meta.max_output_tokens)}`),
+          ].filter(Boolean).join(" · ");
+          imageDetail.textContent = imageInputDetail(meta?.image_input);
+        };
+        let detailsRequest;
+        const readModelDetails = async () => {
+          const result = discovered, id = model.value.trim(), meta = result?.metadata?.[id];
+          if (!meta || meta.name && meta.context_window && meta.max_output_tokens
+            && typeof meta.image_input === "boolean") return;
+          const task = post("connection-discover", { ...presetRef, api_base: result.api_base, model: id,
+            key: key.value.trim() || null });
+          detailsRequest = task;
+          try {
+            const { metadata } = await task;
+            if (discovered !== result || !active(body)) return;
+            result.metadata[id] = { ...meta, ...metadata };
+            const option = [...list.options].find((entry) => entry.value === id);
+            if (option && metadata.name && metadata.name !== id) option.textContent = `${metadata.name} · ${id}`;
+            renderMetadata();
+          } catch {
+            // The list remains usable when the optional model-details endpoint is unavailable.
+          } finally {
+            if (detailsRequest === task) detailsRequest = null;
+          }
+        };
+        const discover = button(tr("Fetch models", "获取模型"), async () => {
+          if (!fieldsOf.api_base.value.trim()) {
+            status.textContent = tr("Enter the service's address.", "请填写服务地址。");
+            fieldsOf.api_base.focus();
+            return;
+          }
+          tests.reset();
+          const version = ++revision;
+          discovered = null;
+          list.hidden = true;
+          renderMetadata();
+          discover.disabled = true;
+          status.textContent = tr("Fetching models…", "正在获取模型…");
+          try {
+            const got = await post("connection-discover", { ...presetRef, api_base: fieldsOf.api_base.value.trim(),
+              key: key.value.trim() || null });
+            if (version !== revision || !active(body)) return;
+            discovered = got;
+            const selected = got.models.includes(model.value.trim()) ? model.value.trim() : got.models[0] || "";
+            list.replaceChildren(...got.models.map((id) => {
+              const name = got.metadata[id]?.name;
+              const row = el("option", "raw", name && name !== id ? `${name} · ${id}` : id);
+              row.value = id;
+              return row;
+            }));
+            list.hidden = !got.models.length;
+            list.value = selected;
+            if (selected && selected !== model.value) {
+              model.value = selected;
+              imageInput.value = "";
+            }
+            renderMetadata();
+            status.textContent = got.models.length
+              ? tr(`${got.models.length} models found.`, `已获取 ${got.models.length} 个模型。`)
+                + (got.truncated ? tr(" Partial list.", " 当前显示部分模型。") : "")
+              : tr("No models returned. Enter a model ID manually.", "服务未返回模型，可手动填写模型 ID。");
+            if (selected) await readModelDetails();
+          } catch (error) {
+            if (version === revision && active(body)) status.textContent = discoveryMessage(error);
+          } finally {
+            if (version === revision) discover.disabled = false;
+          }
+        });
+        const importCard = card(tr("Import models", "导入模型"), "", discover, status, list, model, detail);
+        importCard.classList.add("model-import-card");
+        const resolvedBase = () => {
+          if (discovered) return discovered.api_base;
+          const raw = fieldsOf.api_base.value.trim();
+          if (!raw || !compatible()) return raw;
+          try {
+            const url = new URL(raw);
+            const root = url.pathname.replace(/\/+$/, "").replace(/\/(?:models|chat\/completions|responses)$/i, "");
+            url.pathname = root || "/v1";
+            return url.href;
+          } catch { return raw; }
+        };
+        const tests = testPanel(() => ({ ...presetRef, api_base: resolvedBase(), provider: config.provider,
+          key: key.value.trim() || null, model: model.value.trim() }));
+        const invalidateImport = () => {
+          tests.reset();
+          revision++;
+          if (discovered?.models.includes(model.value)) model.value = "";
+          discovered = null;
+          detailsRequest = null;
+          imageInput.value = "";
+          list.hidden = true;
+          discover.disabled = false;
+          discover.hidden = !compatible();
+          status.textContent = "";
+          renderMetadata();
+        };
+        if (importing) {
+          fieldsOf.api_base.addEventListener("input", invalidateImport);
+          key.addEventListener("input", invalidateImport);
+          model.addEventListener("input", () => {
+            tests.reset();
+            list.value = model.value.trim();
+            imageInput.value = "";
+            renderMetadata();
+          });
+          const imageCard = card(tr("Image input", "图片输入"), "", imageInput);
+          imageCard.querySelector(".what").append(imageDetail);
+          rows.push(importCard, imageCard, tests.panel);
+          renderMetadata();
+        }
         let asDefault = true;
         rows.push(card(tr("Use for new conversations", "用于新会话"), "", toggle(true, (on) => { asDefault = on; },
           tr("Use for new conversations", "用于新会话"))));
@@ -1798,6 +2063,8 @@
           for (let i = 2; ; i++) if (!taken.has(`${n} ${i}`)) return `${n} ${i}`;
         };
         const create = async () => {
+          if (compatible() && discover.disabled) throw new Error(tr("Wait for the model list to finish loading.",
+            "请等模型列表加载完成。"));
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
           if (places.length) {
             let address = preset.address;
@@ -1816,6 +2083,25 @@
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
+          if (importing && (compatible() || model.value.trim())) {
+            if (!model.value.trim() && (domestic || preset.id === "custom")) {
+              throw new Error(tr("Fetch and select a model, or enter its ID.", "请先获取并选择模型，或手动填写模型 ID。"));
+            }
+            const version = revision;
+            if (detailsRequest) await detailsRequest.catch(() => {});
+            if (version !== revision || !active(body)) return;
+            if (model.value.trim()) {
+              config.model = model.value.trim();
+              config.model_options = setImageInput(config, config.model, imageInput.value);
+            }
+            if (discovered) {
+              config.api_base = discovered.api_base;
+              config.model_catalog = discovered.metadata;
+            } else {
+              config.api_base = resolvedBase();
+              delete config.model_catalog;
+            }
+          }
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
             && !p.credential?.ready);
@@ -1824,9 +2110,11 @@
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
           const result = await post("connection", unfinished
             ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
-              key: key.value.trim() || null, default: asDefault && !later }
-            : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
-              default: asDefault && !later });
+              key: key.value.trim() || null, default: asDefault && !later,
+              ...(compatible() && discovered ? { models: discovered.models } : {}) }
+            : { name: unique(named.value.trim() || name || tr("Custom endpoint", "自定义接口")), config,
+              key: key.value.trim() || null, default: asDefault && !later,
+              ...(compatible() && discovered ? { models: discovered.models } : {}) });
           if (later) modelsView.pendingDefault = result?.id;
           await loadOverview();
           if (!view.session) { view.models = null; drawModel(); }
@@ -2216,6 +2504,10 @@
           } catch { failed = true; }
         }
         if (!active(body) || revision !== limitsRevision || fields.model.value.trim() !== id) return;
+        if (profile?.config?.model_catalog?.[id] && provider.value === profile.config.provider
+          && fields.api_base.value.trim().replace(/\/+$/, "") === profile.config.api_base) {
+          info = { ...info, ...profile.config.model_catalog[id] };
+        }
         const saved = modelRows.find((row) => row.box.isConnected && row.id.value.trim() === id)?.inputs || {};
         let found = false, filled = false;
         for (const name of ["context_window", "max_output_tokens"]) {
@@ -2296,6 +2588,11 @@
         tierRows.push(tierRow.wrap);
         box.append(tierRow.wrap);
         showTiers();
+        const imageInput = imageInputPicker(values.image_input);
+        const imageRow = field(tr("Image input", "图片输入"), "");
+        imageRow.input.replaceWith(imageInput);
+        inputs.image_input = imageInput;
+        box.append(imageRow.wrap);
         // Request bodies remain opt-in raw JSON; they are never implied to work for every protocol.
         const extra = field(tr("Extra parameters (Chat only, JSON)", "额外参数（仅 Chat，JSON）"),
           values.request_extra ? JSON.stringify(values.request_extra, null, 2) : "", "textarea");
@@ -2386,7 +2683,8 @@
             if (key === "request_extra") {
               try { overrides[id][key] = JSON.parse(value); }
               catch { throw new Error(tr("Extra parameters must be valid JSON.", "额外参数必须是有效 JSON。")); }
-            } else overrides[id][key] = ["reasoning_effort", "service_tier"].includes(key) ? value : Number(value);
+            } else if (key === "image_input") overrides[id][key] = value === "true";
+            else overrides[id][key] = ["reasoning_effort", "service_tier"].includes(key) ? value : Number(value);
           }
         }
         for (const [name, node] of Object.entries(fields)) {
@@ -2547,7 +2845,10 @@
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
       const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
+      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => {
+        change("language", v);
+        open("appearance");
+      });
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
       language.setAttribute("aria-label", "Language");
       body.append(el("h3", "", tr("Appearance", "外观")),
@@ -2693,6 +2994,8 @@
     input.placeholder = tr("Ask anything, or describe a task", "问个问题，或描述你想完成的任务");
     if (!view.state?.title && !$("title").isContentEditable) $("title").textContent = tr("New conversation", "新建会话");
     window.freehandLanguage?.(prefs.language);
+    drawUsageMeter();
+    desktop?.setLanguage?.(prefs.language).catch(() => {});
   }
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());

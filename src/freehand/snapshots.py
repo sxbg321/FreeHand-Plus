@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import filelock
+
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -126,13 +128,12 @@ class Snapshots:
                     self._held -= 1
                 return
             self.git_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.git_dir / "freehand.lock", "a+") as f:
+            with contextlib.ExitStack() as stack:
                 flocked = False
                 try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
+                    stack.enter_context(filelock.lock(self.git_dir / "freehand.lock"))
                     flocked = True
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
+                except OSError:                  # the thread lock still holds
                     pass
                 self._held = 1
                 self._flocked = flocked

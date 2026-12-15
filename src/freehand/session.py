@@ -16,13 +16,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, filelock, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -47,10 +42,10 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "context_window", "max_output_tokens", "model_options", "model_catalog", "service_tier")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options", "service_tier")
+                     "max_output_tokens", "model_options", "model_catalog", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -219,14 +214,8 @@ def _settings_lock() -> Iterator[None]:
     """Serialize config.json / models.json read-modify-write across concurrent CLI and Web processes."""
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
-    with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+    with filelock.lock(home / "config.lock"):
+        yield
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -271,20 +260,35 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
+def model_image_input(config: dict[str, Any], model: str) -> bool | None:
+    """A manual choice wins over metadata declared by this connection. Unknown stays permissive."""
+    for key in ("model_options", "model_catalog"):
+        choices = config.get(key)
+        choice = choices.get(model) if isinstance(choices, dict) else None
+        if isinstance(choice, dict) and type(choice.get("image_input")) is bool:
+            return choice["image_input"]
+    return None
+
+
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
-    """Only explicitly configured per-model options override connection defaults. An effort the model does not take
-    becomes the nearest one it does."""
+    """Use discovered limits if the connection and per-model settings leave them unspecified."""
     options = config.get("model_options") or {}
+    catalog = config.get("model_catalog") or {}
+    discovered = catalog.get(model) if isinstance(catalog, dict) else None
+    discovered = discovered if isinstance(discovered, dict) else {}
+    defaults = config.get("model_defaults") or {}
     if not options:
-        window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+        changed: dict[str, Any] = {"context_window": defaults.get("context_window")}
+        if catalog:
+            changed["max_output_tokens"] = defaults.get("max_output_tokens")
     else:
-        defaults = config.get("model_defaults") or {}
         changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-        if not changed.get("context_window"):
-            changed["context_window"] = context_window(model)
+    changed["context_window"] = changed.get("context_window") or discovered.get("context_window") or context_window(model)
+    if catalog and not changed.get("max_output_tokens"):
+        changed["max_output_tokens"] = discovered.get("max_output_tokens")
+    changed["image_input"] = model_image_input(config, model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
@@ -745,13 +749,12 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
     # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
     # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
     (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
+    with contextlib.ExitStack() as stack:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(filelock.lock(d / ".state" / "session.lock", blocking=False))
         except BlockingIOError:
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None

@@ -9,10 +9,23 @@ import re
 from typing import Any
 import uuid
 import urllib.error
+import urllib.request
+from urllib.parse import quote, urlsplit
 
 from freehand import session
 from freehand.runtime import auth, providers
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
+
+
+# Workbench-only presets can ask for a deployment ID before saving, without a guessed CLI default.
+DESKTOP_SERVICES = {
+    "siliconflow": {"label": "SiliconFlow", "provider": providers.CHAT, "api_key_env": "SILICONFLOW_API_KEY",
+                    "api_base": "https://api.siliconflow.cn/v1"},
+    "volcengine": {"label": "Volcengine Ark", "provider": providers.CHAT, "api_key_env": "ARK_API_KEY",
+                   "api_base": "https://ark.cn-beijing.volces.com/api/v3"},
+    "hunyuan": {"label": "Tencent Hunyuan", "provider": providers.CHAT, "api_key_env": "HUNYUAN_API_KEY",
+                "api_base": "https://api.hunyuan.cloud.tencent.com/v1", "model": "hunyuan-turbos-latest"},
+}
 
 
 def config_of(settings: dict) -> dict:
@@ -134,7 +147,8 @@ def service_preset(name: str, spec: dict) -> dict:
 
 def overview() -> dict:
     data = materialize(session.read_settings())
-    presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
+    services = {**session.SERVICES, **DESKTOP_SERVICES}
+    presets = [service_preset(name, spec) for name, spec in services.items()]
     items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
               "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
@@ -157,7 +171,7 @@ def validate(config: Any) -> dict:
     require(isinstance(config, dict) and set(config) <= set(session.CONNECTION_SETTINGS),
             "Unknown connection setting.")
     require(len(json.dumps(config)) <= 100_000, "Connection is too large.")
-    validate_advanced(config)
+    validate_advanced({k: v for k, v in config.items() if k != "model_catalog"})
     config = {k: deepcopy(v) for k, v in config.items() if v is not None}
     config.setdefault("provider", providers.RESPONSES)
     require(config.get("auth") != "none" or config["provider"] != providers.ANTHROPIC,
@@ -179,7 +193,15 @@ def validate(config: Any) -> dict:
                 == "https://api.openai.com/v1", "ChatGPT sign-in requires the official OpenAI Responses endpoint.")
     if config.get("api_base"):
         require("{" not in str(config["api_base"]), "Fill in the region, resource or project in the service's address.")
-        config["api_base"] = endpoint(config["api_base"])
+        config["api_base"] = endpoint(config["api_base"], allow_lan=config["provider"] in
+                                      (providers.CHAT, providers.RESPONSES))
+    if "model_catalog" in config:
+        require(config["provider"] in (providers.CHAT, providers.RESPONSES) and config.get("api_base"),
+                "A model catalog belongs to an OpenAI-compatible endpoint.")
+        catalog = config["model_catalog"]
+        require(isinstance(catalog, dict) and len(catalog) <= 1000, "Invalid model catalog.")
+        config["model_catalog"] = {name: catalog_entry(catalog[name]) for name in clean_models(list(catalog))
+                                   if name in catalog}
     return config
 
 
@@ -206,15 +228,143 @@ def clean_models(models: Any) -> list[str]:
     return clean
 
 
-def saved_models(cfg: dict) -> list[str] | None:
-    """The model list saved for the connection a config names, when the profile still describes the same
-    service: an old session whose profile's endpoint was edited keeps discovering, as does a config without
-    a connection or with a gateway that changed."""
+def catalog_entry(raw: Any) -> dict:
+    """Only known metadata can become configuration. In particular, never import arbitrary request parameters."""
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for name in (raw.get("display_name"), raw.get("name")):
+        if isinstance(name, str) and 0 < len(name.strip()) <= 160 and name.isprintable():
+            result["name"] = name.strip()
+            break
+    top = raw.get("top_provider")
+    top = top if isinstance(top, dict) else {}
+    fields = {
+        "context_window": (raw.get("context_window"), raw.get("context_length"), raw.get("max_context_length"),
+                           raw.get("max_context_tokens"), raw.get("max_model_len"),
+                           top.get("context_length")),
+        "max_output_tokens": (raw.get("max_output_tokens"), raw.get("max_completion_tokens"),
+                              top.get("max_completion_tokens")),
+    }
+    for field, candidates in fields.items():
+        value = next((value for value in candidates if type(value) is int and 0 < value <= 100_000_000), None)
+        if value is not None:
+            result[field] = value
+    capabilities = raw.get("capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    for source in (raw, capabilities):
+        for field in ("image_input", "supports_image_input", "supports_vision", "vision"):
+            if type(source.get(field)) is bool:
+                result["image_input"] = source[field]
+                return result
+    architecture = raw.get("architecture")
+    modalities = raw.get("modalities")
+    for inputs in (raw.get("input_modalities"),
+                   architecture.get("input_modalities") if isinstance(architecture, dict) else None,
+                   modalities.get("input") if isinstance(modalities, dict) else None):
+        if isinstance(inputs, list) and 0 < len(inputs) <= 32 and all(isinstance(value, str) for value in inputs):
+            kinds = {value.casefold() for value in inputs}
+            if kinds & {"text", "image", "image_url", "vision", "audio", "video"}:
+                result["image_input"] = bool(kinds & {"image", "image_url", "vision"})
+                break
+    return result
+
+
+class NoCatalogRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # A pasted API key may be sent only to the address the person supplied.
+
+
+def draft_key(value: Any) -> str | None:
+    require(value is None or (isinstance(value, str) and 0 < len(value.strip()) <= 20000
+                              and value.strip().isprintable() and value.strip().isascii()),
+            "Invalid API key.")
+    return value.strip() if value else None
+
+
+def catalog_json(address: str, key: str | None, timeout: float) -> Any:
+    headers = {"Accept": "application/json", "User-Agent": auth.USER_AGENT}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    request = urllib.request.Request(address, headers=headers)
+    with urllib.request.build_opener(NoCatalogRedirect).open(request, timeout=timeout) as reply:
+        raw = reply.read(4_000_001)
+    if len(raw) > 4_000_000:
+        raise WorkbenchError("The model list exceeded the size limit.", 502, code="discovery_too_large")
+    return json.loads(raw)
+
+
+def import_key(request: dict, base: str) -> str | None:
+    key = draft_key(request.get("key"))
+    preset = request.get("preset")
+    if preset is not None:
+        spec = {**session.SERVICES, **DESKTOP_SERVICES}.get(preset) if isinstance(preset, str) else None
+        require(spec and spec.get("api_base") == base and spec.get("provider") == providers.CHAT
+                and spec.get("api_key_env") and "{" not in base, "Invalid preset address.")
+        key = key or draft_key(providers.api_key(spec["api_key_env"]))
+        if not key:
+            raise WorkbenchError("Check the API key.", code="discovery_credentials")
+    return key
+
+
+def discover_openai(request: dict) -> dict:
+    base = endpoint(request.get("api_base"), allow_lan=True)
+    key = import_key(request, base)
+    for suffix in ("/chat/completions", "/responses", "/models"):
+        if base.lower().endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    root = not urlsplit(base).path
+    candidates = [base + "/v1", base] if root else [base]
+    model = request.get("model")
+    if model is not None:
+        require(isinstance(model, str) and 0 < len(model) <= 200 and model.isprintable()
+                and model not in (".", ".."), "Invalid model ID.")
+        try:
+            # The list may come from an endpoint with no version segment, so use the exact resolved base.
+            return {"metadata": catalog_entry(catalog_json(base + "/models/" + quote(model, safe=""), key, 2.5))}
+        except (WorkbenchError, OSError, ValueError):
+            return {"metadata": {}}  # Many compatible services provide the list but no per-model endpoint.
+    catalog: dict = {}
+    names: list[str] = []
+    try:
+        for address in candidates:
+            try:
+                response = catalog_json(address + "/models", key, 6)
+                break
+            except urllib.error.HTTPError as exc:
+                if address == candidates[-1] or exc.code not in (404, 405):
+                    raise
+        rows = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(rows, list):
+            raise WorkbenchError("The endpoint did not return an OpenAI model list.", 502, code="discovery_invalid")
+        budget = 65_000
+        truncated = False
+        for row in rows:
+            name = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(name, str) or not 0 < len(name) <= 200 or not name.isprintable() or name != name.strip():
+                continue
+            if name in catalog:
+                continue
+            meta = catalog_entry(row)
+            budget -= len(json.dumps({name: meta})) + len(json.dumps(name)) + 6
+            if len(names) == 1000 or budget < 0:
+                truncated = True
+                break
+            names.append(name)
+            catalog[name] = meta
+        return {"api_base": address, "models": names, "metadata": catalog, "truncated": truncated}
+    except WorkbenchError:
+        raise
+    except (OSError, ValueError) as exc:
+        code, message = discovery_error(exc)
+        raise WorkbenchError(message, 502, code="discovery_" + code) from None
+
+
+def matching_profile(cfg: dict) -> dict | None:
+    """Find a session's current profile without borrowing options from a changed endpoint or another account."""
     profiles = session.load_settings().get("connections")
     profile = profiles.get(cfg.get("connection_id")) if isinstance(profiles, dict) else None
-    models = profile.get("models") if isinstance(profile, dict) else None
-    if not isinstance(models, list) or not models or not all(isinstance(m, str) and m for m in models):
-        return None
     config = profile.get("config") if isinstance(profile, dict) else None
     if not isinstance(config, dict):
         return None
@@ -222,7 +372,19 @@ def saved_models(cfg: dict) -> list[str] | None:
         return None
     if not cfg.get("gateway") and identity(cfg) != identity(config):
         return None
+    return profile
+
+
+def saved_models(cfg: dict) -> list[str] | None:
+    models = (matching_profile(cfg) or {}).get("models")
+    if not isinstance(models, list) or not models or not all(isinstance(m, str) and m for m in models):
+        return None
     return list(models)
+
+
+def live_image_input(cfg: dict) -> bool | None:
+    profile = matching_profile(cfg)
+    return session.model_image_input(profile["config"] if profile else cfg, str(cfg.get("model") or ""))
 
 
 def mutate(request: dict) -> dict:
@@ -237,12 +399,12 @@ def mutate(request: dict) -> dict:
     if operation == "save":
         name = request.get("name")
         require(isinstance(name, str) and 0 < len(name.strip()) <= 80, "Name the connection (1–80 characters).")
-        key = request.get("key")
-        require(key is None or isinstance(key, str) and 0 < len(key.strip()) <= 20000, "Invalid API key.")
+        key = draft_key(request.get("key"))
         require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
                 "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
-    models = clean_models(request.get("models")) if operation == "models" else None
+    models = clean_models(request.get("models")) if operation == "models" or (
+        operation == "save" and "models" in request) else None
     if operation == "models":
         require(cid is not None, "Choose a connection.")
     check_required = False
@@ -263,7 +425,12 @@ def mutate(request: dict) -> dict:
                     and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
-            check_required = (previous is None or identity(previous["config"]) != identity(config)
+            same_service = previous is not None and identity(previous["config"]) == identity(config)
+            if same_service and "model_catalog" not in config and previous["config"].get("model_catalog"):
+                config["model_catalog"] = deepcopy(previous["config"]["model_catalog"])
+            elif previous and not same_service and models is None:
+                config.pop("model_catalog", None)
+            check_required = (not same_service
                               or bool(key) or request.get("remove_key", False))
             if key or request.get("remove_key"):
                 env = (config.get("gateway") or {}).get("api_key_env") or config.get("api_key_env")
@@ -274,8 +441,9 @@ def mutate(request: dict) -> dict:
                     data.pop(setting, None)
                 data.update(deepcopy(config))
             profile = {"name": name.strip(), "config": config}
-            # a rename or model save keeps a saved list; any other hand-edited value is dropped here
-            if previous and isinstance(previous.get("models"), list) and previous["models"]:
+            if models:
+                profile["models"] = models
+            elif models is None and previous and isinstance(previous.get("models"), list) and previous["models"]:
                 profile["models"] = list(previous["models"])
             profiles[cid] = profile
             if request.get("default") is True:
@@ -343,8 +511,10 @@ def models(request: dict, cwd: Path) -> dict:
     try:
         names = ui.list_models(cfg)
         cache = session.models_cache().get("models") or {}
+        catalog = cfg.get("model_catalog") or {}
         return {"models": names, "current": cfg.get("model"),
-                "metadata": {name: session.model_metadata(name, cache=cache) for name in names}}
+                "metadata": {name: {**session.model_metadata(name, cache=cache), **catalog_entry(catalog.get(name))}
+                             for name in names}}
     except Exception as exc:
         code, message = discovery_error(exc)
         raise WorkbenchError(message, 502, code="discovery_" + code) from None

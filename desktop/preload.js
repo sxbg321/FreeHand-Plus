@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("freehandDesktop", {
   platform: process.platform,
   pickFolder: () => ipcRenderer.invoke("pick-folder"),
   setShortcuts: (keys) => ipcRenderer.invoke("set-shortcuts", keys),
+  setLanguage: (language) => ipcRenderer.invoke("set-language", language),
   saveAs: (name) => ipcRenderer.invoke("save-as", String(name)),
   restartService: () => ipcRenderer.invoke("restart-service"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),

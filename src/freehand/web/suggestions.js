@@ -15,7 +15,7 @@
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide = () => {
     hint.hidden = true;
-    input.placeholder = placeholder;
+    input.placeholder = document.documentElement.lang === "zh-CN" ? "问个问题，或描述你想完成的任务" : placeholder;
     input.removeAttribute("aria-describedby");
   };
   const display = (result, item = job) => {

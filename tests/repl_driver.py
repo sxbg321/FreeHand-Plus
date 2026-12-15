@@ -6,6 +6,7 @@ import io
 import threading
 import time
 
+from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
@@ -27,15 +28,17 @@ class Driver:
         self._pipe = create_pipe_input()
         self.inp = self._pipe.__enter__()
         self.buf = io.StringIO()
+        self.output = DummyOutput()
         self.app = ui.Interactive(session_dir, cwd, console=Console(file=self.buf, force_terminal=False, width=width),
-                                  pt_input=self.inp, pt_output=DummyOutput())
+                                  pt_input=self.inp, pt_output=self.output)
         self.rc = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         wait_until(lambda: self.app.prompt is not None and self.app.prompt.app.is_running, what="the prompt")
 
     def _run(self):
-        self.rc = self.app.run()
+        with create_app_session(input=self.inp, output=self.output):
+            self.rc = self.app.run()
 
     @property
     def out(self):

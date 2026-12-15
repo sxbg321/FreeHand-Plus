@@ -135,6 +135,9 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
+.brand .logo { display: inline-flex; align-items: center; gap: 7px; }
+.plus-mark { color: var(--violet); font-size: 11px; font-weight: 650; line-height: 18px; padding: 0 6px;
+  background: color-mix(in srgb, var(--violet) 11%, transparent); border-radius: 6px; }
 .brand-tools { display: flex; gap: 2px; }
 .logo { display: block; line-height: 0; }
 .logo img { height: 27px; width: auto; }
@@ -625,6 +628,17 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #thumbs .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #thumbs .file button { width: 20px; height: 20px; border-radius: 5px; color: var(--muted); flex: none; }
 #thumbs .file button:hover { background: var(--hover); color: var(--ink); }
+#model-meter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 9px 6px 0;
+  font-size: 12px; color: var(--muted); line-height: 1.5; font-variant-numeric: tabular-nums; }
+#model-meter[hidden] { display: none; }
+.meter-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.meter-item b { color: var(--soft); font-weight: 550; }
+.meter-track { width: 36px; height: 5px; border-radius: 6px; background: var(--fill-strong); overflow: hidden; }
+.meter-track i { display: block; min-width: 2px; height: 100%; background: var(--violet); border-radius: inherit; }
+@media (max-width: 600px) {
+  #model-meter { font-size: 11px; column-gap: 12px; }
+  .meter-track { display: none; }
+}
 #hint { display: flex; justify-content: space-between; gap: 12px; font-size: 11.5px; color: var(--faint);
         padding: 6px 6px 0; min-height: 24px; }
 
@@ -809,6 +823,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
           transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center;
           width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0;
           background: transparent; color: var(--ink); overflow: visible; z-index: 50; pointer-events: none; }
+body:has(#model-meter:not([hidden])) #toasts { bottom: max(80px, env(safe-area-inset-bottom)); }
 #toasts[popover]:not(:popover-open) { display: none; }
 #toasts::backdrop { background: transparent; pointer-events: none; }
 /* a notice at the foot: a dark, quiet capsule over either theme, the way system HUDs read */

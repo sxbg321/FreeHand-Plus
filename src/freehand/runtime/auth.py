@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:
-    import fcntl
-except ImportError:  # Windows: refreshes are not serialized across processes
-    fcntl = None  # type: ignore[assignment]
+    from . import filelock
+except ImportError:
+    import filelock
 
 try:
     from .. import __version__ as _version
@@ -70,13 +70,15 @@ def home() -> Path:
     Everything under it (sessions, transcripts, traces, snapshots, logs) is written with the default umask, so the
     directory itself is what keeps other local accounts out. A home created or left wider by an older version is
     tightened the first time this process uses it."""
-    path = Path(os.environ.get("FREEHAND_HOME") or (Path.home() / ".freehand"))
+    local_appdata = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
+    default = Path(local_appdata) / "Freehand Windows" if local_appdata else Path.home() / ".freehand"
+    path = Path(os.environ.get("FREEHAND_HOME") or default)
     key = str(path)
     if key not in _PRIVATE_HOMES:
         _PRIVATE_HOMES.add(key)
         with contextlib.suppress(OSError):
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
+            if os.name != "nt" and path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
                 path.chmod(0o700)
     return path
 
@@ -207,14 +209,8 @@ class Store:
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(self.root / "auth.lock", "a") as f:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                if fcntl:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+        with filelock.lock(self.root / "auth.lock"):
+            yield
 
     def access_token(self, force_refresh: bool = False, timeout: float = 60) -> str:
         """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""

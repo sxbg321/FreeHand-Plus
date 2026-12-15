@@ -5,6 +5,7 @@ import codecs
 import os
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -14,17 +15,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import shell as shell_runtime
+
 
 class Terminal:
     def __init__(self, cwd: Path, owner: str) -> None:
-        if os.name != "posix":
-            raise ValueError("Integrated terminals currently require macOS or Linux.")
         import fcntl
         import termios
-        self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
-        self.lock = threading.Lock()
-        self.output, self.offset = "", 0
-        self.started = time.time()
+        self._initialize(cwd, owner)
         self.fd, slave = os.openpty()
         try:
             os.set_blocking(self.fd, False)
@@ -42,6 +40,26 @@ class Terminal:
             os.close(slave)
         threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
 
+    def _initialize(self, cwd: Path, owner: str) -> None:
+        self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
+        self.lock = threading.Lock()
+        self.output, self.offset = "", 0
+        self.started = time.time()
+
+    def _record(self, text: str) -> None:
+        with self.lock:
+            self.output += text
+            cut = max(0, len(self.output) - 1_000_000)
+            self.output = self.output[cut:]
+            self.offset += cut
+
+    def _exit_code(self) -> int | None:
+        return self.process.poll()
+
+    @property
+    def running(self) -> bool:
+        return self._exit_code() is None
+
     def _read(self) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         try:
@@ -53,11 +71,7 @@ class Terminal:
                     continue
                 if not data:
                     break
-                with self.lock:
-                    self.output += decoder.decode(data)
-                    cut = max(0, len(self.output) - 1_000_000)
-                    self.output = self.output[cut:]
-                    self.offset += cut
+                self._record(decoder.decode(data))
         except OSError:
             pass
         finally:
@@ -68,7 +82,7 @@ class Terminal:
         with self.lock:
             return {"id": self.id, "cwd": self.cwd, "owner": self.owner, "started": self.started, "name": self.name,
                     "output": self.output[max(0, after - self.offset):], "reset": after < self.offset,
-                    "cursor": self.offset + len(self.output), "exit": self.process.poll()}
+                    "cursor": self.offset + len(self.output), "exit": self._exit_code()}
 
     def write(self, text: str) -> None:
         if self.process.poll() is not None:
@@ -106,3 +120,59 @@ class Terminal:
             self.process.wait(timeout=2)
         except ProcessLookupError:
             pass
+
+
+class WindowsTerminal(Terminal):
+    """A user-controlled Git Bash terminal using the Windows pseudoconsole."""
+
+    def __init__(self, cwd: Path, owner: str) -> None:
+        self._initialize(cwd, owner)
+        self._closed = threading.Event()
+        try:
+            from winpty import PtyProcess, WinptyError
+        except ImportError as exc:
+            raise ValueError("Windows integrated terminals require pywinpty.") from exc
+        try:
+            bash, *options, _, _ = shell_runtime.bash_command("")
+            self._pty = PtyProcess.spawn([bash, *options, "-i"], cwd=str(cwd), dimensions=(30, 100),
+                                         env={**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"})
+        except (OSError, RuntimeError, WinptyError) as exc:
+            raise ValueError(f"Could not start Git Bash: {exc}") from exc
+        threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
+
+    def _read(self) -> None:
+        try:
+            while not self._closed.is_set():
+                self._record(self._pty.read(16384))
+        except (OSError, EOFError):
+            pass
+        finally:
+            self.close()
+
+    def _exit_code(self) -> int | None:
+        if self._pty.pty.isalive():
+            return None
+        return self._pty.exitstatus if self._pty.exitstatus is not None else 0
+
+    def write(self, text: str) -> None:
+        if len(text.encode()) > 65536:
+            raise ValueError("Terminal input is limited to 64 KB.")
+        try:
+            self._pty.write(text)
+        except (OSError, EOFError, RuntimeError) as exc:
+            raise ValueError("This terminal has closed.") from exc
+
+    def resize(self, rows: int, cols: int) -> None:
+        if not self._closed.is_set() and self._pty.pty.isalive():
+            self._pty.setwinsize(max(2, min(rows, 200)), max(10, min(cols, 500)))
+
+    def close(self) -> None:
+        with self.lock:
+            if self._closed.is_set():
+                return
+            self._closed.set()
+        try:
+            self._pty.fileobj.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self._pty.close(force=True)
