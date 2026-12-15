@@ -1,0 +1,129 @@
+name: Upstream Preview · Windows x64
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [freehand-plus]
+    paths: ['.github/workflows/windows-preview.yml', '.github/scripts/windows_preview.py']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-preview-windows
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Check Microsoft Preview
+    if: github.repository == 'sxbg321/FreeHand-Plus' && github.ref == 'refs/heads/freehand-plus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.preview.outputs.tag }}
+      sha: ${{ steps.preview.outputs.sha }}
+      artifact: ${{ steps.preview.outputs.artifact }}
+      build: ${{ steps.preview.outputs.build }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Resolve the latest published Preview to a commit
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/windows_preview.py detect
+
+  windows:
+    name: Test and package Windows x64
+    needs: preview
+    if: needs.preview.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      UPSTREAM_TAG: ${{ needs.preview.outputs.tag }}
+      UPSTREAM_SHA: ${{ needs.preview.outputs.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the Preview into this build
+        shell: bash
+        run: |
+          git fetch --no-tags https://github.com/microsoft/FreeHand.git \
+            "refs/tags/$UPSTREAM_TAG:refs/freehand-upstream/preview"
+          actual=$(git rev-parse 'refs/freehand-upstream/preview^{commit}')
+          if [[ "$actual" != "$UPSTREAM_SHA" ]]; then
+            echo "::error::Upstream tag moved after detection; retry to resolve it again."
+            exit 1
+          fi
+          if ! git -c user.name="FreeHand Plus CI" -c user.email="ci@users.noreply.github.com" \
+            merge --no-ff --no-edit "$UPSTREAM_SHA"; then
+            {
+              echo "### Could not merge $UPSTREAM_TAG"
+              echo "Resolve the upstream changes on a FreeHand Plus branch and retry."
+              git diff --name-only --diff-filter=U | sed 's/^/    /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install locked Python dependencies
+        run: uv sync --python 3.12 --extra dev --extra windows --locked
+      - name: Run offline regression tests
+        run: >-
+          uv run --no-sync pytest -q --junitxml=test-results/windows.xml
+          tests/test_windows.py tests/test_connections.py tests/test_model_probe.py
+          tests/test_providers.py tests/test_context_window.py tests/test_release_workflows.py
+          tests/test_windows_preview.py
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-preview-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/windows.xml
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Install locked desktop dependencies
+        run: npm ci
+        working-directory: desktop
+      - name: Check desktop dependencies
+        working-directory: desktop
+        run: |
+          uv run --no-sync python ../.github/scripts/npm_audit.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:build-deps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:updates
+      - name: Build the bundled Windows desktop
+        run: npm run dist:win
+        working-directory: desktop
+      - name: Create portable ZIP and smoke-test the extracted app
+        run: uv run --no-sync python .github/scripts/windows_preview.py package
+      - name: Upload Windows preview
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ needs.preview.outputs.artifact }}
+          path: preview-output/
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+          overwrite: true
+      - name: Link the portable package
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          "Built and smoke-tested **$env:UPSTREAM_TAG** (Windows x64)." >> $env:GITHUB_STEP_SUMMARY
+          "[Download the portable ZIP and SHA-256 checksum]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY

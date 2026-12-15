@@ -45,3 +45,18 @@ npm.cmd run dist:win
 ```
 
 运行输出目录 `desktop/dist/win-unpacked` 中的 `Freehand Windows.exe`。便携包保留 Freehand 的 MIT 许可证和第三方许可声明。
+
+## 跟进微软上游 Preview
+
+[Upstream Preview · Windows x64][preview-actions] 每天北京时间 10:23 检查微软 FreeHand Releases。
+发现新 Preview 时，按标签对应的提交构建，并把上游改动临时合入本次构建。合并冲突会在运行摘要里列出。解决后可以手动重新运行。
+
+通过 Windows 回归测试后，工作流会打包并从解压目录启动应用，检查工作台能否加载。
+打开成功记录的 **Artifacts** 或运行摘要里的下载链接，获取便携 ZIP 和 `SHA256SUMS.txt`。
+登录 GitHub 后可下载，默认保留 90 天。保留期内定时任务会跳过已经生成过包的上游提交，过期后会补建。
+需要立即检查时，在 `freehand-plus` 分支点击 **Run workflow**。手动运行会重新打包。
+
+ZIP 内的 `build-info.json` 记录上游和 Plus 源码版本，`windows-source.patch` 对应本次上游标签。
+试用通过后，可在 Releases 手动上传便携 ZIP 和校验文件。
+
+[preview-actions]: https://github.com/sxbg321/FreeHand-Plus/actions/workflows/windows-preview.yml
