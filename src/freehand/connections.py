@@ -25,6 +25,18 @@ DESKTOP_SERVICES = {
                    "api_base": "https://ark.cn-beijing.volces.com/api/v3"},
     "hunyuan": {"label": "Tencent Hunyuan", "provider": providers.CHAT, "api_key_env": "HUNYUAN_API_KEY",
                 "api_base": "https://api.hunyuan.cloud.tencent.com/v1", "model": "hunyuan-turbos-latest"},
+    "qianfan": {"label": "Baidu Qianfan", "provider": providers.CHAT, "api_key_env": "QIANFAN_API_KEY",
+                "api_base": "https://qianfan.baidubce.com/v2", "model": "ernie-4.5-turbo-128k"},
+    "stepfun": {"label": "StepFun", "provider": providers.CHAT, "api_key_env": "STEPFUN_API_KEY",
+                "api_base": "https://api.stepfun.com/v1", "model": "step-2-16k"},
+    "yi": {"label": "01.AI Yi", "provider": providers.CHAT, "api_key_env": "YI_API_KEY",
+           "api_base": "https://api.lingyiwanwu.com/v1", "model": "yi-lightning"},
+    "baichuan": {"label": "Baichuan", "provider": providers.CHAT, "api_key_env": "BAICHUAN_API_KEY",
+                 "api_base": "https://api.baichuan-ai.com/v1", "model": "Baichuan4-Turbo"},
+    "spark": {"label": "iFlytek Spark", "provider": providers.CHAT, "api_key_env": "SPARK_API_KEY",
+              "api_base": "https://spark-api-open.xf-yun.com/v1", "model": "generalv3.5"},
+    "modelscope": {"label": "ModelScope", "provider": providers.CHAT, "api_key_env": "MODELSCOPE_API_KEY",
+                   "api_base": "https://api-inference.modelscope.cn/v1"},
 }
 
 
@@ -41,6 +53,9 @@ def label(config: dict) -> str:
     found = session.service_of(name, base)
     if found and env == identity(session.SERVICES[found])[2]:
         return session.SERVICES[found]["label"]
+    for spec in DESKTOP_SERVICES.values():
+        if identity(spec)[:3] == (name, base, env):
+            return spec["label"]
     return "Current connection"
 
 

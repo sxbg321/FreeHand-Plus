@@ -32,6 +32,20 @@ def gateway():
                 return send_json(self, 401, {"error": "external message"})
             if data["model"] == "empty":
                 return send_json(self, 200, {})
+            if data.get("stream") and data["model"] == "stream-ok":
+                if self.path.endswith("/responses"):
+                    chunk = json.dumps({"type": "response.output_text.delta", "delta": "OK"})
+                elif self.path.endswith("/messages"):
+                    chunk = json.dumps({"type": "content_block_delta", "delta": {"text": "OK"}})
+                else:
+                    chunk = json.dumps({"choices": [{"delta": {"content": "OK"}}]})
+                body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             text = "OK"
             if data["model"] == "read":
                 part = (data.get("messages") or data["input"])[0]["content"][1]
@@ -68,11 +82,26 @@ def test_text_and_vision_challenge(gateway, proto, route):
     before = session.read_settings()
     draft = {"api_base": base, "provider": proto, "model": "read", "kind": "vision"}
     result = model_probe.probe(draft)
-    assert result["passed"] and result["latency_ms"] > 0
-    assert not model_probe.probe(dict(draft, model="ignores_image"))["passed"]
+    assert result["passed"] and result["vision_supported"] is True and result["latency_ms"] > 0
+    bad_vision = model_probe.probe(dict(draft, model="ignores_image"))
+    assert not bad_vision["passed"] and bad_vision["vision_supported"] is False
     assert model_probe.probe(dict(draft, model="plain", kind="text"))["passed"]
-    assert len(requests) == 3 and all(path == "/v1" + route and "tools" not in body for path, body in requests)
+    lat = model_probe.probe(dict(draft, model="stream-ok", kind="latency", samples=3))
+    assert lat["passed"] and lat["ttft_ms"] > 0 and len(lat["samples_ms"]) == 3
+    assert lat["min_ms"] <= lat["avg_ms"] <= lat["max_ms"]
+    assert len(requests) == 6 and all(path == "/v1" + route and "tools" not in body for path, body in requests)
     assert session.read_settings() == before
+
+
+def test_latency_probe_json_fallback_and_sample_bounds(gateway):
+    base, requests = gateway
+    draft = {"api_base": base, "provider": providers.CHAT, "model": "plain", "kind": "latency", "samples": 2}
+    result = model_probe.probe(draft)
+    assert result["passed"] and result["ttft_ms"] > 0 and len(result["samples_ms"]) == 2
+    assert len(requests) == 2
+    for invalid in (0, 6, "2", True):
+        with pytest.raises(WorkbenchError):
+            model_probe.probe({**draft, "samples": invalid})
 
 
 def test_saved_probe_ignores_address_override_and_never_follows_redirects(tmp_path, gateway):
@@ -97,8 +126,9 @@ def test_saved_probe_ignores_address_override_and_never_follows_redirects(tmp_pa
 def test_presets_cannot_forward_keys_to_another_host(gateway):
     base, seen = gateway
     ids = {p["id"] for p in connections.overview()["presets"]}
-    assert {"deepseek", "qwen-cn", "kimi-cn", "minimax-cn", "zhipu", "volcengine", "hunyuan", "siliconflow"} <= ids
-    for preset in ("qwen-cn", "siliconflow", "unknown"):
+    assert {"deepseek", "qwen-cn", "kimi-cn", "minimax-cn", "zhipu", "volcengine", "hunyuan", "siliconflow",
+            "qianfan", "stepfun", "yi", "baichuan", "spark", "modelscope"} <= ids
+    for preset in ("qwen-cn", "siliconflow", "qianfan", "stepfun", "modelscope", "unknown"):
         with pytest.raises(WorkbenchError):
             connections.discover_openai({"api_base": base, "preset": preset})
         with pytest.raises(WorkbenchError):

@@ -1327,21 +1327,25 @@
       body.classList.add("models-simple");
       const mainland = { deepseek: "DeepSeek", "qwen-cn": "通义千问 · 百炼", "kimi-cn": "月之暗面 · Kimi",
         zhipu: "智谱 · GLM", "minimax-cn": "MiniMax 国内版", siliconflow: "硅基流动",
-        volcengine: "火山方舟 · 豆包", hunyuan: "腾讯混元" };
+        volcengine: "火山方舟 · 豆包", hunyuan: "腾讯混元", qianfan: "百度千帆 · 文心",
+        stepfun: "阶跃星辰 · StepFun", yi: "零一万物 · Yi", baichuan: "百川智能",
+        spark: "讯飞星火", modelscope: "魔搭社区 · ModelScope" };
       const common = ["custom", "chatgpt", "ollama", "lmstudio"];
       const first = [...common, ...Object.keys(mainland)];
       const ordered = [...first.map((id) => data.presets.find((p) => p.id === id)).filter(Boolean),
         ...data.presets.filter((p) => !first.includes(p.id))];
       const serviceName = (p) => tr(p.name, mainland[p.id]);
-      const testPanel = (getTarget, saved = false) => {
-        const note = tr("Each test calls this model once and may incur charges. Vision uses a generated color chart.",
-          "每次测试会调用一次模型，可能计费。识图测试只发送随机生成的色块图。");
+      const testPanel = (getTarget, saved = false, onVision = null) => {
+        const note = tr("Each test calls this model once (latency runs 3 probes) and may incur charges. Vision uses a generated color chart.",
+          "连接与识图各调用一次模型（延迟测试采样 3 次），可能计费。识图测试只发送随机生成的色块图。");
         const result = el("span", "probe-result");
         result.setAttribute("role", "status");
+        const applySlot = el("span", "probe-apply");
         let revision = 0;
-        const reset = () => { revision++; result.textContent = ""; };
+        const reset = () => { revision++; result.textContent = ""; applySlot.replaceChildren(); };
         const run = async (kind) => {
           const version = ++revision, target = getTarget();
+          applySlot.replaceChildren();
           const show = (message, tone = "") => {
             if (version !== revision || !result.isConnected) return;
             result.textContent = message;
@@ -1351,9 +1355,10 @@
             show(tr("Enter an address and model ID.", "请先填写地址并选择模型。"), "warn");
             return;
           }
-          for (const node of [connect, vision]) node.disabled = true;
+          for (const node of [connect, latency, vision]) node.disabled = true;
           show(kind === "vision" ? tr("Checking image recognition…", "正在验证色块顺序…")
-            : tr("Waiting for a reply…", "正在等待模型回复…"));
+            : kind === "latency" ? tr("Measuring latency (3 probes)…", "正在测试首字与往返延迟（3 次）…")
+              : tr("Waiting for a reply…", "正在等待模型回复…"));
           try {
             const r = await post("connection-probe", { ...target, kind });
             if (r.error_status) {
@@ -1362,22 +1367,34 @@
                 : code === 429 ? tr("Check quota and rate limits.", "请检查额度或稍后重试。")
                   : tr("Check address, model and input support.", "请检查地址、模型和输入类型。");
               show("HTTP " + code + " · " + reason, "warn");
+            } else if (kind === "latency") {
+              show(tr(`Latency · TTFT ${r.ttft_ms} ms · avg ${r.avg_ms} ms (${r.min_ms}–${r.max_ms} ms)`,
+                `延迟测试通过 · 首字 ${r.ttft_ms} ms · 平均 ${r.avg_ms} ms（${r.min_ms}–${r.max_ms} ms）`), "ok");
             } else {
               const verdict = !r.passed ? tr("Image order mismatch. Try again.", "色块顺序不符，未确认识图能力，可重试。")
                 : kind === "vision" ? tr("Vision verified", "识图验证通过") : tr("Connected", "连接成功");
               show(verdict + " · " + tr("Round trip ", "往返耗时 ") + r.latency_ms + " ms",
                 r.passed ? "ok" : "warn");
+              if (kind === "vision" && onVision && version === revision && applySlot.isConnected) {
+                const applyBtn = button(r.passed ? tr("Enable image input", "设为支持识图")
+                  : tr("Set text-only", "设为仅文本"), async () => {
+                  await onVision(Boolean(r.passed));
+                  applySlot.replaceChildren();
+                });
+                applySlot.replaceChildren(applyBtn);
+              }
             }
           } catch (error) {
             show(discoveryMessage(error), "warn");
           } finally {
-            for (const node of [connect, vision]) node.disabled = false;
+            for (const node of [connect, latency, vision]) node.disabled = false;
           }
         };
         const connect = button(tr("Test connection", "测试连接"), () => run("text"));
+        const latency = button(tr("Test latency", "测试延迟"), () => run("latency"));
         const vision = button(tr("Test vision", "测试识图"), () => run("vision"));
         const buttons = el("div", "wb-row");
-        buttons.append(connect, vision);
+        buttons.append(connect, latency, vision, applySlot);
         const panel = card(tr("Model test", "模型测试"), note, buttons, result);
         panel.classList.add("probe-card");
         if (saved) panel.classList.add("conn-sub");
@@ -1607,7 +1624,12 @@
           rows.push(sub(tr("Image input", "图片输入"), imageInputDetail(p.config.model_catalog?.[imageModel]?.image_input),
             imageInput));
           if (!p.config.gateway && !signs(p) && p.config.auth !== "google" && p.credential?.ready) {
-            rows.push(testPanel(() => ({ id: p.id }), true).panel);
+            rows.push(testPanel(() => ({ id: p.id }), true, async (supported) => {
+              const val = supported ? "true" : "false";
+              imageInput.value = val;
+              await save(p, { model_options: setImageInput(p.config, imageModel, val) });
+              toast(tr("Image setting saved", "识图设置已保存"));
+            }).panel);
           }
         }
         // Models: the list this connection's pickers offer. Saved names and names the last check found are shown
@@ -2025,7 +2047,10 @@
           } catch { return raw; }
         };
         const tests = testPanel(() => ({ ...presetRef, api_base: resolvedBase(), provider: config.provider,
-          key: key.value.trim() || null, model: model.value.trim() }));
+          key: key.value.trim() || null, model: model.value.trim() }), false, async (supported) => {
+          imageInput.value = supported ? "true" : "false";
+          toast(tr("Image setting updated", "识图设置已更新"));
+        });
         const invalidateImport = () => {
           tests.reset();
           revision++;
