@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from typing import Any
 import uuid
 import urllib.error
@@ -495,6 +496,184 @@ def mutate(request: dict) -> dict:
             require(False, "Could not save the connection. A submitted credential change may already be saved; "
                     "check disk permissions and try again.", 500)
     return {"id": cid, "ok": True, "check_required": check_required}
+
+
+def _saved_key_for(config: dict, stored_keys: dict[str, str]) -> str | None:
+    prov_name = config.get("provider") or providers.RESPONSES
+    if prov_name == providers.COPILOT or config.get("auth") in ("google", "chatgpt", "none"):
+        return None
+    env = (config.get("gateway") or {}).get("api_key_env") or config.get("api_key_env")
+    env = env or providers.get(prov_name).api_key_env
+    key = stored_keys.get(env)
+    return key if isinstance(key, str) and key.strip() else None
+
+
+def export_bundle(request: dict | None = None) -> dict:
+    """Export saved model connections as portable JSON. API keys are omitted unless explicitly opted in."""
+    req = request if isinstance(request, dict) else {}
+    include_keys = req.get("include_keys", False)
+    require(type(include_keys) is bool, "include_keys must be true or false.")
+    raw_ids = req.get("ids")
+    require(raw_ids is None or (isinstance(raw_ids, list) and all(isinstance(i, str) for i in raw_ids)),
+            "ids must be a list of connection IDs.")
+    data = materialize(session.read_settings())
+    profiles = data["connections"]
+    chosen = list(profiles) if not raw_ids else [cid for cid in raw_ids if cid in profiles]
+    require(bool(chosen), "Choose at least one connection to export.")
+    stored_keys = auth.Store().api_keys() if include_keys else {}
+    items = []
+    for cid in chosen:
+        profile = profiles[cid]
+        entry: dict[str, Any] = {
+            "id": cid,
+            "name": profile["name"],
+            "config": deepcopy(profile["config"]),
+        }
+        if isinstance(profile.get("models"), list) and profile["models"]:
+            entry["models"] = list(profile["models"])
+        if include_keys:
+            key = _saved_key_for(profile["config"], stored_keys)
+            if key:
+                entry["api_key"] = key
+        items.append(entry)
+    return {
+        "format": "freehand-connections",
+        "version": 1,
+        "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "active": data["active_connection"] if data["active_connection"] in chosen else None,
+        "includes_keys": include_keys,
+        "connections": items,
+    }
+
+
+def _normalize_import_items(bundle: Any) -> tuple[list[dict], str | None]:
+    if isinstance(bundle, list):
+        raw_items, active = bundle, None
+    elif isinstance(bundle, dict):
+        if "connections" in bundle:
+            raw_conns = bundle["connections"]
+            if isinstance(raw_conns, dict):
+                raw_items = [{"id": cid, **entry} for cid, entry in raw_conns.items() if isinstance(entry, dict)]
+            elif isinstance(raw_conns, list):
+                raw_items = raw_conns
+            else:
+                require(False, "Invalid connections list in bundle.")
+            active = bundle.get("active") if isinstance(bundle.get("active"), str) else None
+        elif "config" in bundle and "name" in bundle:
+            raw_items, active = [bundle], None
+        else:
+            require(False, "Unrecognized model configuration format.")
+    else:
+        require(False, "Bundle must be a JSON object or array.")
+    require(isinstance(raw_items, list) and 0 < len(raw_items) <= 100,
+            "Import bundle must contain between 1 and 100 connections.")
+    parsed = []
+    for idx, item in enumerate(raw_items):
+        require(isinstance(item, dict), f"Connection #{idx + 1} must be an object.")
+        name = item.get("name")
+        require(isinstance(name, str) and 0 < len(name.strip()) <= 80,
+                f"Connection #{idx + 1} needs a name (1–80 characters).")
+        cfg = validate(item.get("config"))
+        models = clean_models(item["models"]) if "models" in item and item["models"] is not None else None
+        key = draft_key(item.get("api_key")) if item.get("api_key") is not None else None
+        raw_id = item.get("id")
+        cid = raw_id if isinstance(raw_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", raw_id) else None
+        parsed.append({"id": cid, "name": name.strip(), "config": cfg, "models": models, "api_key": key})
+    return parsed, active
+
+
+def import_bundle(request: dict) -> dict:
+    """Validate and import a connection bundle into config.json (and optionally auth.json)."""
+    require(isinstance(request, dict), "Invalid import request.")
+    conflict = request.get("conflict", "rename")
+    require(conflict in ("rename", "overwrite", "skip"), "conflict must be rename, overwrite or skip.")
+    replace = request.get("replace", False)
+    import_keys = request.get("import_keys", True)
+    activate_imported = request.get("activate_imported", False)
+    for flag_name, val in (("replace", replace), ("import_keys", import_keys),
+                           ("activate_imported", activate_imported)):
+        require(type(val) is bool, f"{flag_name} must be true or false.")
+    if replace:
+        require(request.get("confirm") is True, "Confirm replacing existing connections.")
+    items, bundle_active = _normalize_import_items(request.get("bundle"))
+    imported = updated = skipped = 0
+    warnings: list[str] = []
+    id_map: dict[str, str] = {}
+
+    def unique_name(base: str, taken: set[str]) -> str:
+        if base not in taken:
+            return base
+        for n in range(2, 500):
+            cand = f"{base[:74]} ({n})"
+            if cand not in taken:
+                return cand
+        return f"{base[:68]}-{uuid.uuid4().hex[:6]}"
+
+    with session._settings_lock():
+        data = materialize(session.read_settings())
+        profiles = {} if replace else deepcopy(data["connections"])
+        pending_keys: list[tuple[str, str]] = []
+        for entry in items:
+            cfg = deepcopy(entry["config"])
+            name = entry["name"]
+            existing_id = next((k for k, p in profiles.items() if p["name"] == name), None)
+            if existing_id is not None:
+                if conflict == "skip":
+                    skipped += 1
+                    if entry["id"]:
+                        id_map[entry["id"]] = existing_id
+                    continue
+                if conflict == "overwrite":
+                    cid = existing_id
+                    updated += 1
+                else:
+                    taken_names = {p["name"] for p in profiles.values()}
+                    name = unique_name(name, taken_names)
+                    cid = entry["id"] if entry["id"] and entry["id"] not in profiles else uuid.uuid4().hex[:12]
+                    imported += 1
+            else:
+                cid = entry["id"] if entry["id"] and entry["id"] not in profiles else uuid.uuid4().hex[:12]
+                imported += 1
+            require(len(profiles) < 100 or cid in profiles, "At most 100 connections may be saved.")
+            if (not cfg.get("api_key_env") and not cfg.get("gateway") and cid != "current"
+                    and cfg["provider"] != providers.COPILOT and cfg.get("auth") != "google"):
+                cfg["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
+            profile: dict[str, Any] = {"name": name, "config": cfg}
+            if entry["models"]:
+                profile["models"] = entry["models"]
+            profiles[cid] = profile
+            if entry["id"]:
+                id_map[entry["id"]] = cid
+            if import_keys and entry["api_key"]:
+                if cfg["provider"] == providers.COPILOT or cfg.get("auth") in ("google", "chatgpt", "none"):
+                    warnings.append(f"{name}: skipped API key for non-API-key auth mode.")
+                else:
+                    env = (cfg.get("gateway") or {}).get("api_key_env") or cfg.get("api_key_env")
+                    env = env or providers.get(cfg["provider"]).api_key_env
+                    pending_keys.append((env, entry["api_key"]))
+        require(bool(profiles), "No connections remained after import.")
+        data["connections"] = profiles
+        target_active = id_map.get(bundle_active) if bundle_active else None
+        if replace:
+            chosen_active = target_active or next(iter(profiles))
+            data["active_connection"] = chosen_active
+            activate(data, chosen_active)
+        else:
+            if data["active_connection"] in profiles:
+                # Re-sync active flat settings if active profile was overwritten.
+                for setting in session.CONNECTION_SETTINGS:
+                    data.pop(setting, None)
+                data.update(deepcopy(profiles[data["active_connection"]]["config"]))
+            if activate_imported and target_active and target_active in profiles:
+                tcfg = profiles[target_active]["config"]
+                if tcfg.get("model") or session.DEFAULT_MODELS.get(tcfg.get("provider") or providers.RESPONSES):
+                    activate(data, target_active)
+        store = auth.Store()
+        for env, key_val in pending_keys:
+            store.set_api_key(env, key_val)
+        session.write_settings(data)
+    return {"ok": True, "imported": imported, "updated": updated, "skipped": skipped,
+            "total": len(profiles), "active": data["active_connection"], "warnings": warnings}
 
 
 def picker_config(cid: str | None, cwd: Path) -> dict:

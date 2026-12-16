@@ -1456,9 +1456,120 @@
         nodes.push(hero);
         if (modelsView.adding) nodes.push(...adding());
         else {
-          const add = button(tr("Add connection", "添加连接"), () => { modelsView.adding = "pick"; draw(); }, "quiet-btn");
+          const add = button(tr("Add connection", "添加连接"), () => {
+            modelsView.transfer = null; modelsView.adding = "pick"; draw();
+          }, "quiet-btn");
           add.prepend(icon("plus"));
-          nodes.push(heading(tr("Your connections", "你的连接"), add));
+          const exportBtn = button(tr("Export", "导出配置"), () => {
+            modelsView.transfer = modelsView.transfer === "export" ? null : "export"; draw();
+          }, "quiet-btn");
+          const importBtn = button(tr("Import", "导入配置"), () => {
+            modelsView.transfer = modelsView.transfer === "import" ? null : "import"; draw();
+          }, "quiet-btn");
+          nodes.push(heading(tr("Your connections", "你的连接"), importBtn, exportBtn, add));
+          if (modelsView.transfer === "export") {
+            let includeKeys = false;
+            const sheet = el("div", "settings-block transfer-sheet");
+            const downloadJson = button(tr("Download JSON", "下载 JSON 文件"), async () => {
+              const bundle = await post("connections-export", { include_keys: includeKeys });
+              const text = JSON.stringify(bundle, null, 2);
+              const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `freehand-models-${new Date().toISOString().slice(0, 10)}.json`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              toast(tr(`Exported ${bundle.connections.length} connections`,
+                `已导出 ${bundle.connections.length} 个模型连接`));
+            }, "ink");
+            const copyJson = button(tr("Copy JSON", "复制 JSON"), async () => {
+              const bundle = await post("connections-export", { include_keys: includeKeys });
+              await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+              toast(tr("Configuration copied", "模型配置已复制到剪贴板"));
+            });
+            sheet.append(
+              el("h3", "", tr("Export model connections", "导出模型配置")),
+              card(tr("Include saved API keys", "包含已保存的 API 密钥"),
+                tr("Off by default for safe sharing. Only turn on for private backup.",
+                  "默认关闭以便安全分享；仅在个人迁移备份时开启，请妥善保管导出文件。"),
+                toggle(false, (on) => { includeKeys = on; }, tr("Include saved API keys", "包含已保存的 API 密钥"))),
+              actions("", button(tr("Close", "关闭"), () => { modelsView.transfer = null; draw(); }, "quiet-btn"),
+                copyJson, downloadJson),
+            );
+            nodes.push(sheet);
+          } else if (modelsView.transfer === "import") {
+            let conflict = "rename", importKeys = true, parsedBundle = null;
+            const sheet = el("div", "settings-block transfer-sheet");
+            const box = field(tr("Configuration JSON", "配置 JSON"), "", "textarea");
+            box.input.rows = 8;
+            box.input.placeholder = '{"format": "freehand-connections", "version": 1, "connections": [...]}';
+            const summary = el("span", "connection-check-status");
+            const fileInput = el("input");
+            fileInput.type = "file"; fileInput.accept = ".json,application/json"; fileInput.hidden = true;
+            const inspect = () => {
+              const raw = box.input.value.trim();
+              if (!raw) { parsedBundle = null; summary.textContent = ""; return; }
+              try {
+                const obj = JSON.parse(raw);
+                const list = Array.isArray(obj) ? obj : Array.isArray(obj?.connections) ? obj.connections
+                  : obj?.connections && typeof obj.connections === "object" ? Object.values(obj.connections)
+                    : obj?.config && obj?.name ? [obj] : null;
+                if (!list || !list.length) throw new Error();
+                parsedBundle = obj;
+                const withKeys = list.filter((c) => Boolean(c?.api_key)).length;
+                summary.textContent = tr(`Detected ${list.length} connection(s)`
+                  + (withKeys ? ` (${withKeys} with API keys)` : ""),
+                `已识别 ${list.length} 个连接` + (withKeys ? `（含 ${withKeys} 个密钥）` : ""));
+              } catch {
+                parsedBundle = null;
+                summary.textContent = tr("Invalid JSON configuration.", "JSON 格式无效，请检查内容。");
+              }
+            };
+            box.input.addEventListener("input", inspect);
+            fileInput.addEventListener("change", guard(async () => {
+              const f = fileInput.files[0]; if (!f) return;
+              if (f.size > 2_000_000) throw new Error(tr("File is too large.", "文件过大（上限 2 MB）。"));
+              box.input.value = await f.text();
+              fileInput.value = "";
+              inspect();
+            }));
+            const conflictSel = select([
+              ["rename", tr("Rename duplicates", "重命名保留双方")],
+              ["overwrite", tr("Overwrite same name", "覆盖同名连接")],
+              ["skip", tr("Skip same name", "跳过同名连接")],
+            ], conflict, (v) => { conflict = v; });
+            const doImport = button(tr("Import connections", "开始导入"), async () => {
+              inspect();
+              if (!parsedBundle) throw new Error(tr("Select or paste a valid JSON configuration first.",
+                "请先选择或粘贴有效的 JSON 配置文件。"));
+              const r = await post("connections-import", {
+                bundle: parsedBundle, conflict, import_keys: importKeys,
+              });
+              await loadOverview();
+              if (!view.session) { view.models = null; drawModel(); }
+              data = await request("connections");
+              modelsView.transfer = null;
+              if (active(body)) draw();
+              toast(tr(`Imported ${r.imported}, updated ${r.updated}, skipped ${r.skipped}`,
+                `导入完成：新增 ${r.imported} 个，更新 ${r.updated} 个，跳过 ${r.skipped} 个`));
+            }, "ink");
+            sheet.append(
+              el("h3", "", tr("Import model connections", "导入模型配置")),
+              card(tr("From file", "从文件导入"), tr("Choose a previously exported Freehand JSON file.",
+                "选择之前导出的 Freehand 模型配置 JSON 文件。"),
+                button(tr("Choose JSON file…", "选择 JSON 文件…"), () => fileInput.click())),
+              box.wrap,
+              card(tr("Conflict handling", "同名连接处理"), "", conflictSel),
+              card(tr("Import embedded API keys", "导入内置 API 密钥"),
+                tr("Only applies if the file was exported with API keys.", "仅当导入文件包含密钥时生效。"),
+                toggle(true, (on) => { importKeys = on; }, tr("Import embedded API keys", "导入内置 API 密钥"))),
+              actions(summary, button(tr("Cancel", "取消"), () => { modelsView.transfer = null; draw(); }, "quiet-btn"),
+                doImport),
+              fileInput,
+            );
+            nodes.push(sheet);
+          }
           for (const p of data.items) nodes.push(...row(p, p.id === data.active));
         }
         body.replaceChildren(...nodes);

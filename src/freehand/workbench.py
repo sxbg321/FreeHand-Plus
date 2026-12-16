@@ -511,12 +511,17 @@ class Workbench:
         if action == "connection-probe":
             from freehand.model_probe import probe
             return probe(data)
-        if action in ("connection", "connection-models", "connection-discover"):
+        if action in ("connection", "connection-models", "connection-discover",
+                      "connections-export", "connections-import"):
             from freehand import connections
             if action == "connection-discover":
                 return connections.discover_openai(data)
             if action == "connection-models":
                 return connections.models(data, self.hub.cwd)
+            if action == "connections-export":
+                return connections.export_bundle(data)
+            if action == "connections-import":
+                return connections.import_bundle(data)
             return connections.mutate(data)
         if action == "limits-install":           # minutes of npm: not under the lock the other actions share
             require(data.get("confirm") is True, "Confirm the installation first.")
