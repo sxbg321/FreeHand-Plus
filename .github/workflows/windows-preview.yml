@@ -10,6 +10,8 @@ on:
       - '.github/workflows/windows-preview.yml'
       - '.github/scripts/windows_preview.py'
       - '.github/scripts/npm_audit.py'
+      - 'desktop/package.json'
+      - 'desktop/package-lock.json'
 
 permissions:
   contents: read
