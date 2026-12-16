@@ -370,7 +370,8 @@ class Workbench:
                              "partial": cut, "owners": owners})
             return {"items": rows, "free": shutil.disk_usage(auth.home()).free}
         if action in ("usage", "tasks"):
-            from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
+            from freehand import pricing, ui        # here, not at the top: ui is heavy and imports half the package
+            billing = pricing.usage_settings()
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
             for s in self.hub.listed_sessions():
@@ -384,11 +385,24 @@ class Workbench:
                     state = "interrupted"
                 config = read_json(s["path"] / "config.json")
                 service = ui.service_text(config, str(meta.get("auth") or ""))
-                row.update({"updated": s["updated"], "cost": meta.get("cost_usd", 0),
-                            "cost_known": meta.get("cost_known", True), "model": config.get("model", ""),
+                inp = int(meta.get("input_tokens") or 0)
+                cached = int(meta.get("cached_tokens") or 0)
+                cache_write = int(meta.get("cache_write_tokens") or 0)
+                out = int(meta.get("output_tokens") or 0)
+                model_name = str(config.get("model") or "")
+                cost_usd, cost_cny, cost_known = pricing.compute_cost(
+                    model_name, inp, cached, cache_write, out,
+                    recorded_usd=float(meta.get("cost_usd") or 0),
+                    recorded_known=bool(meta.get("cost_known", True)),
+                    billing=billing,
+                )
+                row.update({"updated": s["updated"], "cost": cost_usd, "cost_cny": cost_cny,
+                            "cost_known": cost_known, "model": model_name,
                             # a plan is not billed by the token: its cost is what the same use would cost by key
                             "service": service, "plan": service in ui.PLAN_SERVICES,
-                            "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
+                            "input": inp, "cached": cached, "cache_write": cache_write,
+                            "output": out, "total_tokens": inp + out,
+                            "model_calls": int(meta.get("model_calls") or 0),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
                 c = self.hub.controllers.get(s["id"])
@@ -398,8 +412,8 @@ class Workbench:
                                 "doing": c.doing if c and c.busy else None,
                                 "steps": live.get("model_calls", 0), "commands": live.get("bash_calls", 0)})
                 rows.append(row)
-            return {"items": rows,
-              "note": "Local session estimates, not a provider bill or remaining subscription quota."}
+            return {"items": rows, "billing": billing,
+                    "note": "Local session estimates, not a provider bill or remaining subscription quota."}
         if action == "limits":
             rows = []
             for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up
@@ -508,6 +522,9 @@ class Workbench:
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
+        if action == "usage-settings":
+            from freehand import pricing
+            return pricing.save_usage_settings(data)
         if action == "connection-probe":
             from freehand.model_probe import probe
             return probe(data)

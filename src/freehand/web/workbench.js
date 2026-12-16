@@ -397,7 +397,13 @@
     return box;
   }
 
-  function usageChart(found, period) {
+  const cnyMoney = (n) => {
+    if (!n) return "¥0.00";
+    if (n > 0 && n < 0.01) return "<¥0.01";
+    return "¥" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  function usageChart(found, period, fmtMoney = money) {
     const buckets = usageBuckets(found, period), n = buckets.length;
     const top = Math.max(...buckets.map((b) => b.cost), 0.01);
     const chart = el("div", "usage-chart");
@@ -412,8 +418,8 @@
       tip.style.left = `${at}%`;
       tip.style.bottom = `calc(${heights[i]}% + 12px)`;
       tip.style.transform = `translateX(${-at}%)`;                  // the first and last stay inside the card
-      tip.replaceChildren(el("span", "", label), el("b", "", money(buckets[i].cost)),
-        el("span", "", tr(`${money(total)} to date`, `累计 ${money(total)}`)));
+      tip.replaceChildren(el("span", "", label), el("b", "", fmtMoney(buckets[i].cost)),
+        el("span", "", tr(`${fmtMoney(total)} to date`, `累计 ${fmtMoney(total)}`)));
       chart.classList.add("reading");
     };
     buckets.forEach((b, i) => {
@@ -448,12 +454,12 @@
     const [from, to] = [rgb(SPECTRUM[i]), rgb(SPECTRUM[i + 1])];
     return `rgb(${from.map((v, k) => Math.round(v + (to[k] - v) * (x - i))).join(" ")})`;
   };
-  function modelRing(models, cost) {
+  function modelRing(models, cost, fmtMoney = money) {
     const box = el("div", "usage-models"), figure = el("div", "usage-ring"), legend = el("div", "usage-legend");
     const paint = el("div", "paint"), ranked = [...models].sort((a, b) => b[1].cost - a[1].cost);
     const middle = el("div", "middle"), centre = (big, small) => middle.replaceChildren(el("b", "", big),
       el("span", "", small));
-    const whole = () => centre(money(cost), tr(`${ranked.length} model${ranked.length === 1 ? "" : "s"}`,
+    const whole = () => centre(fmtMoney(cost), tr(`${ranked.length} model${ranked.length === 1 ? "" : "s"}`,
       `${ranked.length} 个模型`));
     // where each priced model's stretch starts and ends, as fractions of the way round
     const spans = [];
@@ -488,7 +494,7 @@
       what.append(el("b", "", shown), el("span", "", [twin ? name : "",
         tr(`${m.count} conversation${m.count === 1 ? "" : "s"}`, `${m.count} 个会话`)].filter(Boolean).join(" · ")));
       line.append(dot, what, el("span", "share", share ? `${share}%` : ""),
-        el("span", "amount", m.cost > 0 || m.priced ? money(m.cost) : tr("No price", "无价格")));
+        el("span", "amount", m.cost > 0 || m.priced ? fmtMoney(m.cost) : tr("No price", "无价格")));
       line.title = name || "";
       line.addEventListener("mouseenter", () => pick(i));
       legend.append(line);
@@ -1103,9 +1109,17 @@
         + "的工作空间会保留，直到该会话被永久删除。")));
     },
     async usage(body) {
-      const data = await request("usage");
+      let data = await request("usage");
       if (!active(body)) return;
       let period = "week";
+      const billing = data.billing || {};
+      let currency = billing.currency || (document.documentElement.lang === "zh-CN" ? "CNY" : "USD");
+      let rate = Number(billing.usd_cny_rate) || 7.25;
+      const fmtMoney = (usd) => {
+        if (currency === "CNY") return cnyMoney(usd * rate);
+        if (currency === "BOTH") return `${cnyMoney(usd * rate)} (${money(usd)})`;
+        return money(usd);
+      };
       // The page is about one service at a time: what a plan covered is not money spent with a key. It opens on the
       // service of the conversation in view (or the one a new conversation would use).
       // Rows that do not say their service (a server from before they did) are all shown: none can be told apart.
@@ -1145,7 +1159,7 @@
         }
 
         const overview = el("div", "usage-overview"), head = el("div", "usage-head"), total = el("div", "usage-total");
-        const whole = money(cost), cents = /^\$[\d,]+\.\d\d$/.test(whole) ? whole.slice(-3) : "";
+        const whole = fmtMoney(cost), cents = /^[\$¥][\d,]+\.\d\d$/.test(whole) ? whole.slice(-3) : "";
         const figure = el("b", "", cents ? whole.slice(0, -3) : whole);
         if (cents) figure.append(el("small", "", cents));
         const caption = onPlan() ? { month: tr("Covered by your plan this month, at API prices",
@@ -1155,6 +1169,13 @@
           : { month: tr("Spent this month", "本月花费"), week: tr("Spent in the last 7 days",
             "最近 7 天花费"), year: tr("Spent this year", "今年花费") }[period];
         total.append(el("span", "label", caption), figure);
+        if (currency === "CNY") {
+          total.append(el("span", "usage-subcost", tr(`≈ ${money(cost)} USD (rate ${rate})`,
+            `约合 ${money(cost)} 美元（汇率 ${rate}）`)));
+        } else if (currency === "USD" && cost > 0) {
+          total.append(el("span", "usage-subcost", tr(`≈ ${cnyMoney(cost * rate)} CNY`,
+            `约合 ${cnyMoney(cost * rate)} 人民币`)));
+        }
         if (change !== null) {
           const was = { month: tr("the same days last month", "上月同期"), week: tr("the 7 days before",
             "前 7 天"), year: tr("the same days last year", "去年同期") }[period];
@@ -1165,30 +1186,70 @@
         head.append(total, periods);
         overview.append(head);
         // nothing spent in the period: a sentence that says so, not an empty chart that looks broken
-        overview.append(cost > 0 ? usageChart(found, period)
+        overview.append(cost > 0 ? usageChart(found, period, fmtMoney)
           : el("div", "usage-empty", onPlan() ? tr("Nothing used on this plan in this period.",
             "这段时间没有使用该订阅。") : tr("Nothing spent in this period.", "这段时间没有花费。")));
+        const totalIn = found.reduce((n, s) => n + (s.input || 0), 0);
+        const totalCached = found.reduce((n, s) => n + (s.cached || 0), 0);
+        const totalOut = found.reduce((n, s) => n + (s.output || 0), 0);
+        const totalCalls = found.reduce((n, s) => n + (s.model_calls || s.calls || 0), 0);
+        const cacheRate = totalIn > 0 ? `${Math.round(totalCached / totalIn * 100)}%` : "—";
         const figures = el("div", "usage-figures");
         const stat = (label, n) => { const box = el("div", "usage-stat");
           box.append(el("span", "", label), el("b", "", n)); return box; };
-        figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
-          stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
-          stat(tr("Input tokens", "输入 tokens"), tokens(found.reduce((n, s) => n + (s.input || 0), 0))),
-          stat(tr("Output tokens", "输出 tokens"), tokens(found.reduce((n, s) => n + (s.output || 0), 0))));
+        figures.append(
+          stat(tr("Conversations", "会话数"), found.length.toLocaleString()),
+          stat(tr("Per conversation", "单会话均价"), found.length ? fmtMoney(cost / found.length) : "—"),
+          stat(tr("Input tokens", "输入 Tokens"), tokens(totalIn)),
+          stat(tr("Output tokens", "输出 Tokens"), tokens(totalOut)),
+          stat(tr("Cached tokens", "缓存命中"), `${tokens(totalCached)} (${cacheRate})`),
+          stat(tr("Total tokens", "总计 Tokens"), tokens(totalIn + totalOut)),
+          stat(tr("Requests", "请求次数"), totalCalls.toLocaleString()),
+          stat(tr("Est. RMB", "人民币估算"), cnyMoney(cost * rate)),
+        );
         overview.append(figures);
         result.replaceChildren(overview);
 
         const models = new Map();
         for (const s of found) {
-          const m = models.get(s.model) || { cost: 0, priced: false, count: 0 };
+          const m = models.get(s.model) || { cost: 0, priced: false, count: 0, input: 0, cached: 0, output: 0, calls: 0 };
           m.cost += s.cost || 0; m.count += 1; m.priced = m.priced || s.cost_known !== false;
+          m.input += s.input || 0; m.cached += s.cached || 0; m.output += s.output || 0;
+          m.calls += s.model_calls || s.calls || 0;
           models.set(s.model, m);
         }
         if (!models.size) return;
-        result.append(el("h3", "", tr("By model", "按模型")), modelRing(models, cost));
+        result.append(el("h3", "", tr("By model", "按模型统计")), modelRing(models, cost, fmtMoney));
+        // Per-model detailed token & CNY breakdown table
+        const table = el("table", "usage-table");
+        const thead = el("thead");
+        const hr = el("tr");
+        for (const col of [tr("Model", "模型"), tr("Calls", "调用"), tr("Input", "输入"), tr("Cached", "缓存"),
+          tr("Output", "输出"), tr("USD", "美元"), tr("CNY (¥)", "人民币")]) {
+          hr.append(el("th", "", col));
+        }
+        thead.append(hr);
+        const tbody = el("tbody");
+        for (const [name, m] of [...models].sort((a, b) => (b[1].cost - a[1].cost) || (b[1].input - a[1].input))) {
+          const trEl = el("tr");
+          trEl.append(
+            el("td", "raw", modelLabel(name) || tr("Unknown", "未知")),
+            el("td", "", String(m.calls)),
+            el("td", "", tokens(m.input)),
+            el("td", "", tokens(m.cached)),
+            el("td", "", tokens(m.output)),
+            el("td", "", m.priced ? money(m.cost) : "—"),
+            el("td", "", m.priced ? cnyMoney(m.cost * rate) : tr("Unpriced", "未定价")),
+          );
+          tbody.append(trEl);
+        }
+        table.append(thead, tbody);
+        const tableWrap = el("div", "usage-table-wrap");
+        tableWrap.append(table);
+        result.append(tableWrap);
         if (found.some((s) => s.cost_known === false)) {
-          result.append(text(tr("Some models have no known price, so the totals leave them out.",
-            "部分模型没有已知价格，总计未包含它们。")));
+          result.append(text(tr("Some models have no known price, so the totals leave them out. You can add custom pricing below.",
+            "部分模型没有已知价格，总计未包含它们。可在下方为任意模型配置自定义单价。")));
         }
       };
       // asked apart from the totals: a service may take seconds to answer, and the page should not wait for it
@@ -1209,7 +1270,94 @@
       filter.append(el("span", "", tr("Service", "服务")), select([["", tr("All services", "全部服务")],
         ...services.map((name) => [name, name])], service, (value) => { service = value; drawLimits(); draw(); }));
       filter.hidden = !services.length;
-      body.replaceChildren(filter, limitsBox, result,
+
+      // Billing toolbar: currency toggle (CNY / USD / Both), editable USD->CNY rate, and CSV export.
+      const billingBar = el("div", "usage-billing-bar");
+      const curSel = select([
+        ["CNY", tr("CNY (¥)", "人民币 (¥)")],
+        ["USD", tr("USD ($)", "美元 ($)")],
+        ["BOTH", tr("CNY + USD", "双币 (¥/$)")],
+      ], currency, async (value) => {
+        currency = value;
+        draw();
+        if (data.billing) {
+          await post("usage-settings", { currency: value }).catch(() => {});
+        }
+      });
+      curSel.setAttribute("aria-label", tr("Currency", "计费币种"));
+      const rateBox = textBox(String(rate), "number", "7.25");
+      rateBox.step = "0.01"; rateBox.min = "0.1"; rateBox.max = "100"; rateBox.className = "usage-rate-input";
+      rateBox.setAttribute("aria-label", tr("USD to CNY rate", "美元兑人民币汇率"));
+      const saveRate = button(tr("Save rate", "保存汇率"), async () => {
+        const val = Number(rateBox.value);
+        if (!Number.isFinite(val) || val < 0.1 || val > 100) {
+          throw new Error(tr("Enter a valid rate (0.1–100).", "请输入有效汇率（0.1–100）。"));
+        }
+        rate = val;
+        if (data.billing) {
+          await post("usage-settings", { usd_cny_rate: rate });
+          data = await request("usage");
+        }
+        draw();
+        toast(tr(`Exchange rate saved: 1 USD = ${rate} CNY`, `汇率已保存：1 USD = ${rate} CNY`));
+      });
+      const exportCsv = button(tr("Export CSV", "导出账单 CSV"), () => {
+        const from = since(period);
+        const found = data.items.filter((s) => s.updated >= from && mine(s));
+        const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+        const header = ["session_id", "title", "model", "service", "calls", "input_tokens", "cached_tokens",
+          "output_tokens", "total_tokens", "cost_usd", "cost_cny", "updated"];
+        const lines = [header.join(",")];
+        for (const s of found) {
+          const usd = Number(s.cost || 0);
+          lines.push([
+            s.id, s.title || "", s.model || "", s.service || "", s.model_calls || s.calls || 0,
+            s.input || 0, s.cached || 0, s.output || 0, (s.input || 0) + (s.output || 0),
+            usd.toFixed(6), (usd * rate).toFixed(4), new Date((s.updated || 0) * 1000).toISOString(),
+          ].map(esc).join(","));
+        }
+        const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `freehand-usage-${period}-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast(tr("Usage CSV exported", "用量账单 CSV 已导出"));
+      });
+      billingBar.append(
+        el("span", "usage-bar-label", tr("Currency", "币种")), curSel,
+        el("span", "usage-bar-label", tr("1 USD =", "1 美元 =")), rateBox, el("span", "usage-bar-label", "CNY"),
+        saveRate, exportCsv,
+      );
+
+      // Custom model price editor (for unpriced domestic/private gateway models)
+      const customWrap = el("div", "settings-block");
+      const priceModel = textBox("", "text", "deepseek-v3 / qwen-max");
+      const priceCur = select([["CNY", "CNY (¥ / 1M)"], ["USD", "USD ($ / 1M)"]], "CNY");
+      const priceIn = textBox("", "number", "2.0"); priceIn.step = "0.01";
+      const priceOut = textBox("", "number", "8.0"); priceOut.step = "0.01";
+      const savePrice = button(tr("Save price", "保存单价"), async () => {
+        const m = priceModel.value.trim();
+        if (!m) throw new Error(tr("Enter a model ID.", "请填写模型 ID。"));
+        await post("usage-settings", {
+          model: m, price_currency: priceCur.value,
+          input_per_m: Number(priceIn.value || 0), output_per_m: Number(priceOut.value || 0),
+        });
+        data = await request("usage");
+        if (active(body)) { draw(); toast(tr("Custom model price saved", "模型自定义单价已保存")); }
+      }, "ink");
+      customWrap.append(
+        card(tr("Model ID", "模型 ID"), tr("Exact model ID or base name.", "输入完整模型 ID 或基础名称。"), priceModel),
+        card(tr("Unit", "计价单位"), "", priceCur),
+        card(tr("Input / 1M tokens", "输入单价 / 百万 Tokens"), "", priceIn),
+        card(tr("Output / 1M tokens", "输出单价 / 百万 Tokens"), "", priceOut),
+        actions("", savePrice),
+      );
+      const customDisclosure = disclosure(tr("Custom model pricing (¥ / $ per 1M tokens)",
+        "自定义模型单价（每百万 Tokens）"), customWrap);
+
+      body.replaceChildren(filter, billingBar, limitsBox, result, customDisclosure,
         text(data.note, "lede fine-print"),
         text(tr("A conversation counts in the period it was last used in, whole; this is not an invoice. Not every "
           + "service reports its quota, and none is made up here.", "会话按最后使用时间整体计入；这不是账单。并非所有服务"

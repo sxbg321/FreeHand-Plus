@@ -131,7 +131,7 @@ def collect(days: float) -> dict[str, Totals]:
     return by
 
 
-def report(by: dict[str, Totals], by_model: bool) -> list[str]:
+def report(by: dict[str, Totals], by_model: bool, *, currency: str = "USD", rate: float = 7.25) -> list[str]:
     groups: dict[str, Totals] = {}
     for key, t in by.items():
         tool, model = key.split("|", 1)
@@ -144,7 +144,12 @@ def report(by: dict[str, Totals], by_model: bool) -> list[str]:
     rows = [f"{'':{width}}  sessions   calls     input  cached    output  est. cost at API prices"]
     for name, g in sorted(groups.items(), key=lambda kv: -kv[1].input):
         cached = f"{100 * g.cached / g.input:.0f}%" if g.input else "-"
-        cost = f"${g.cost:,.2f}" + (" + unpriced" if g.unpriced else "")
+        if currency == "CNY":
+            cost = f"¥{g.cost * rate:,.2f}" + (" + unpriced" if g.unpriced else "")
+        elif currency == "BOTH":
+            cost = f"¥{g.cost * rate:,.2f} (${g.cost:,.2f})" + (" + unpriced" if g.unpriced else "")
+        else:
+            cost = f"${g.cost:,.2f}" + (" + unpriced" if g.unpriced else "")
         rows.append(f"{name:{width}}  {len(g.sessions):>8}  {g.calls:>6}  {g.input / 1e6:>7.2f}M  {cached:>6}  "
                     f"{g.output / 1e6:>7.3f}M  {cost}")
     return rows

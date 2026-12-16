@@ -204,3 +204,16 @@ dialog.settings .probe-result { flex-basis: 100%; font-size: 12px; color: var(--
 dialog.settings .probe-result:empty { display: none; }
 dialog.settings .probe-result[data-tone=ok] { color: var(--ok); }
 dialog.settings .probe-result[data-tone=warn] { color: var(--amber); }
+
+/* Usage billing bar & per-model breakdown table */
+.usage-billing-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.usage-bar-label { font-size: 12px; color: var(--dim); }
+.usage-rate-input { width: 76px; }
+.usage-subcost { display: block; font-size: 12px; color: var(--dim); margin-top: 2px; }
+.usage-table-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.usage-table th, .usage-table td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.usage-table th:first-child, .usage-table td:first-child { text-align: left; }
+.usage-table th { color: var(--dim); font-weight: 500; }
+.usage-table tr:last-child td { border-bottom: 0; }
+.transfer-sheet { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
