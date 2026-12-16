@@ -1,6 +1,7 @@
 """Resolve an official Preview and assemble an offline-tested Windows portable ZIP."""
 
 import hashlib
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,8 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from urllib.parse import urlencode
+import time
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -72,15 +74,42 @@ def detect():
         summary.write(f"Microsoft FreeHand **{tag}** at **{sha[:12]}**. {status}\n")
 
 
+def stop_smoke_service(state_file):
+    if not state_file.exists():
+        return
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    port = urlsplit(state["url"]).port
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json"}
+        connection.request("POST", "/api/shutdown", body=b"{}", headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"Smoke test service shutdown returned HTTP {response.status}.")
+    finally:
+        connection.close()
+    deadline = time.monotonic() + 10
+    while state_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if state_file.exists():
+        raise RuntimeError("Smoke test service did not stop within 10 seconds.")
+
+
 def smoke_test(app, scratch):
+    service = scratch / "service-profile"
     config = {
         **os.environ,
         "FREEHAND_DESKTOP_SMOKE": "1",
         "FREEHAND_DESKTOP_PROFILE": str(scratch / "desktop-profile"),
-        "FREEHAND_HOME": str(scratch / "service-profile"),
+        "FREEHAND_HOME": str(service),
+        "TEMP": str(scratch),
+        "TMP": str(scratch),
     }
-    process = subprocess.run([str(app)], env=config, capture_output=True, timeout=90, encoding="utf-8",
-                             errors="replace")
+    try:
+        process = subprocess.run([str(app)], cwd=app.parent, env=config, capture_output=True, timeout=90,
+                                 encoding="utf-8", errors="replace")
+    finally:
+        stop_smoke_service(service / "web.json")
     print(process.stdout, end="")
     print(process.stderr, end="", file=sys.stderr)
     process.check_returncode()
@@ -121,9 +150,11 @@ def package():
         archive.write("desktop/WINDOWS.md", f"{APP}/Start Here.md")
         archive.writestr(f"{APP}/windows-source.patch", git("diff", "--binary", sha, "HEAD"))
         archive.writestr(f"{APP}/build-info.json", json.dumps(provenance, indent=2) + "\n")
-    with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder, ZipFile(portable) as archive:
+    # Windows can retain DLL handles briefly after the service removes its state file and exits.
+    with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], ignore_cleanup_errors=True) as folder:
         scratch = Path(folder)
-        archive.extractall(scratch)
+        with ZipFile(portable) as archive:
+            archive.extractall(scratch)
         smoke_test(scratch / APP / f"{APP}.exe", scratch)
     with portable.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
