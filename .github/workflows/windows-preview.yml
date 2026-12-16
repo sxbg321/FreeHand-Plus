@@ -6,7 +6,10 @@ on:
   workflow_dispatch:
   push:
     branches: [freehand-plus]
-    paths: ['.github/workflows/windows-preview.yml', '.github/scripts/windows_preview.py']
+    paths:
+      - '.github/workflows/windows-preview.yml'
+      - '.github/scripts/windows_preview.py'
+      - '.github/scripts/npm_audit.py'
 
 permissions:
   contents: read
@@ -86,7 +89,7 @@ jobs:
           uv run --no-sync pytest -q --junitxml=test-results/windows.xml
           tests/test_windows.py tests/test_connections.py tests/test_model_probe.py
           tests/test_providers.py tests/test_context_window.py tests/test_release_workflows.py
-          tests/test_windows_preview.py
+          tests/test_windows_preview.py tests/test_npm_audit.py
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

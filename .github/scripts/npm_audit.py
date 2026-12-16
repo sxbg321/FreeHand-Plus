@@ -60,7 +60,8 @@ def problems(report, lock, today, level='moderate'):
 
 
 def main(cwd='.'):
-    run = subprocess.run(['npm', 'audit', '--json'], cwd=cwd, capture_output=True, text=True)
+    npm = 'npm.cmd' if sys.platform == 'win32' else 'npm'
+    run = subprocess.run([npm, 'audit', '--json'], cwd=cwd, capture_output=True, text=True)
     try:
         report = json.loads(run.stdout)
     except ValueError:
