@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { EventEmitter } = require("node:events");
-const { createTray } = require("../desktop/tray");
+const { createTray, createGlobalToggle } = require("../desktop/tray");
 
 function makeFixture(overrides = {}) {
   const events = [];
@@ -108,4 +108,44 @@ test("tray updates unseen badge tooltip, switches language, shows balloon once, 
   f.controller.destroy();
   assert.equal(tray.destroyed, true);
   assert.equal(f.controller.instance, null);
+});
+
+test("global shortcut toggle registers, switches, handles conflicts, and cleans up", () => {
+  const registered = new Map();
+  let triggers = 0;
+  let blockCombo = "";
+  const fakeGlobalShortcut = {
+    register(combo, cb) {
+      if (combo === blockCombo) return false;
+      registered.set(combo, cb);
+      return true;
+    },
+    unregister(combo) {
+      registered.delete(combo);
+    },
+  };
+  const toggle = createGlobalToggle({ globalShortcut: fakeGlobalShortcut, onTrigger: () => { triggers += 1; } });
+
+  const r1 = toggle.apply("Alt+Space");
+  assert.deepEqual(r1, { accelerator: "Alt+Space", active: true });
+  assert.ok(registered.has("Alt+Space"));
+  registered.get("Alt+Space")();
+  assert.equal(triggers, 1);
+
+  const r2 = toggle.apply("Ctrl+Alt+F");
+  assert.deepEqual(r2, { accelerator: "Ctrl+Alt+F", active: true });
+  assert.equal(registered.has("Alt+Space"), false);
+  assert.ok(registered.has("Ctrl+Alt+F"));
+
+  blockCombo = "Ctrl+Shift+Space";
+  const r3 = toggle.apply("Ctrl+Shift+Space");
+  assert.deepEqual(r3, { accelerator: "Ctrl+Shift+Space", active: false });
+  assert.equal(registered.size, 0);
+
+  assert.throws(() => toggle.apply("Ctrl+Q"), /Unsupported/);
+
+  toggle.apply("Alt+Space");
+  toggle.clear();
+  assert.equal(registered.size, 0);
+  assert.equal(toggle.active, false);
 });

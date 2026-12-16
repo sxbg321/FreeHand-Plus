@@ -491,10 +491,12 @@
   const grip = el("div", "term-grip");
   const bar = el("div", "term-bar"), termTabs = el("div", "term-tabs");
   const add = button("icon", tr("New terminal", "新建终端"), icon("plus"));
+  const addShell = button("quiet", tr("Choose shell…", "选择 Shell…"), "▾");
+  addShell.hidden = true;
   const interrupt = button("quiet", tr("Send Ctrl-C", "发送 Ctrl-C"), "^C");
   const clear = button("quiet", tr("Clear the screen", "清屏"), tr("Clear", "清屏"));
   const hide = button("icon", tr("Hide the terminal", "隐藏终端"), icon("down"));
-  bar.append(termTabs, add, el("span", "grow"), interrupt, clear, hide);
+  bar.append(termTabs, add, addShell, el("span", "grow"), interrupt, clear, hide);
   const screenNode = el("div", "terminal-screen");
   const keys = el("textarea", "term-input");
   keys.setAttribute("aria-label", tr("Terminal input", "终端输入"));
@@ -505,14 +507,19 @@
 
   const terminal = (() => {
     let list = [], current = null, cursor = 0, polling = null, timer = 0, owner = "", lastOutput = 0;
-    let revision = 0, loading = null, creating = null;
+    let revision = 0, loading = null, creating = null, winShells = null;
     const starting = new Map();
     const live = (version, sid) => version === revision && sid === view.session && !dock.hidden;
     const screen = new T.Screen(24, 80, (reply) => send(reply));
     const send = (text) => current && owner === view.session
       && post("terminal", { action: "input", session: owner, id: current.id, text })
       .catch((err) => { status.textContent = err.message; });
-    const name = (t, i) => t.name || `${tr("Terminal", "终端")} ${i + 1}`;
+    const name = (t, i) => {
+      if (t.name) return t.name;
+      if (t.shell === "powershell") return `PowerShell ${i + 1}`;
+      if (t.shell === "bash") return `Git Bash ${i + 1}`;
+      return `${tr("Terminal", "终端")} ${i + 1}`;
+    };
     function drawTermTabs() {
       termTabs.replaceChildren(...list.map((t, i) => {
         const tab = el("span", `term-tab${t.id === current?.id ? " on" : ""}`);
@@ -596,19 +603,23 @@
       if (owner !== sid) { owner = sid; current = null; }
       const found = await get("terminals", { session: sid });
       if (!live(version, sid)) return;
+      winShells = found.shells || null;
+      addShell.hidden = !(winShells && winShells.powershell && winShells.bash);
       list = found.items;
       if (!list.length) { await start(null, null, version); return; }
       if (!current || !list.some((t) => t.id === current.id)) choose(list[0]); else drawTermTabs();
     }
-    async function start(command, label, version = revision) {
+    async function start(command, label, version = revision, shellKind = null) {
       if (!view.session) { return show(); }
       const sid = view.session;
       if (dock.hidden) { dock.hidden = false; layout(); }
-      let pending = command ? null : starting.get(sid);
+      const dedupe = !command && !shellKind;
+      let pending = dedupe ? starting.get(sid) : null;
       if (!pending) {
         pending = post("terminal", { action: "start", session: sid,
+          ...(shellKind ? { shell: shellKind } : {}),
           ...(command ? { command, name: label || "" } : {}) });
-        if (!command) {
+        if (dedupe) {
           starting.set(sid, pending);
           const clear = () => { if (starting.get(sid) === pending) starting.delete(sid); };
           pending.then(clear, clear);
@@ -679,6 +690,12 @@
       add.disabled = true;
       try { await start(); } finally { add.disabled = false; }
     })());
+    addShell.addEventListener("click", () => {
+      popMenu(addShell, [
+        [tr("New PowerShell terminal", "新建 PowerShell 终端"), () => guard(() => start(null, null, revision, "powershell"))()],
+        [tr("New Git Bash terminal", "新建 Git Bash 终端"), () => guard(() => start(null, null, revision, "bash"))()],
+      ]);
+    });
     interrupt.addEventListener("click", () => { send("\x03"); keys.focus(); });
     clear.addEventListener("click",
       () => { screen.write("\x1b[H\x1b[2J\x1b[3J"); draw(); send("\x0c"); keys.focus(); });

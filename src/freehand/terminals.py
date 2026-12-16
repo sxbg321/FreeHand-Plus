@@ -81,6 +81,7 @@ class Terminal:
     def read(self, after: int = 0) -> dict[str, Any]:
         with self.lock:
             return {"id": self.id, "cwd": self.cwd, "owner": self.owner, "started": self.started, "name": self.name,
+                    "shell": getattr(self, "shell_kind", ""),
                     "output": self.output[max(0, after - self.offset):], "reset": after < self.offset,
                     "cursor": self.offset + len(self.output), "exit": self._exit_code()}
 

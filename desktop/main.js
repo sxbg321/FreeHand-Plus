@@ -5,7 +5,8 @@
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
 // shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
 // ~/.freehand.
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, ipcMain, shell, nativeImage, nativeTheme, screen }
+  = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -20,11 +21,12 @@ const WINDOWS = process.platform === "win32";
 const CLI = WINDOWS ? "freehand.exe" : "freehand";
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const { createTray } = require("./tray");
+const { createTray, createGlobalToggle, GLOBAL_TOGGLE_PRESETS } = require("./tray");
 const INSTALL = WINDOWS ? "Extract the complete Freehand Windows archive again."
   : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let trayController = null;
+let globalToggle = null;
 let updateTimer = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
@@ -97,11 +99,16 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function getDesktopPrefs() {
   const state = readState();
   const metadata = require("./package.json");
+  const savedGlobal = typeof state.globalToggleShortcut === "string"
+    && GLOBAL_TOGGLE_PRESETS.includes(state.globalToggleShortcut)
+    ? state.globalToggleShortcut : (WINDOWS ? "Alt+Space" : "");
   return {
     minimizeToTray: state.minimizeToTray !== undefined ? Boolean(state.minimizeToTray) : WINDOWS,
     autoCheckUpdates: state.autoCheckUpdates !== undefined ? Boolean(state.autoCheckUpdates) : true,
     updateChannel: ["preview", "stable"].includes(state.updateChannel)
       ? state.updateChannel : (metadata.freehandUpdateChannel || "preview"),
+    globalToggleShortcut: savedGlobal,
+    globalShortcutActive: Boolean(globalToggle?.active),
     platform: process.platform,
     version: app.getVersion(),
   };
@@ -449,8 +456,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     app.isQuitting = true;
     if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+    globalToggle?.clear();
     trayController?.destroy();
   });   // the server and its running turns carry on
+  app.on("will-quit", () => { globalToggle?.clear(); });
   app.on("window-all-closed", () => {
     if (SMOKE || app.isQuitting || !trayController?.instance) app.quit();
   });
@@ -458,6 +467,10 @@ if (!app.requestSingleInstanceLock()) {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
     buildMenu();
     setupTray();
+    if (!SMOKE) {
+      globalToggle = createGlobalToggle({ globalShortcut, onTrigger: () => toggleWindow() });
+      globalToggle.apply(getDesktopPrefs().globalToggleShortcut);
+    }
     await launchWithRecovery();
   });
 }
@@ -626,6 +639,14 @@ ipcMain.handle("set-desktop-prefs", (event, patch) => {
     if (!["preview", "stable"].includes(patch.updateChannel)) throw new Error("Invalid update channel.");
     next.updateChannel = patch.updateChannel;
     installedUpdates = null;
+  }
+  if (patch.globalToggleShortcut !== undefined) {
+    if (typeof patch.globalToggleShortcut !== "string"
+      || !GLOBAL_TOGGLE_PRESETS.includes(patch.globalToggleShortcut)) {
+      throw new Error("Invalid global shortcut.");
+    }
+    next.globalToggleShortcut = patch.globalToggleShortcut;
+    globalToggle?.apply(patch.globalToggleShortcut);
   }
   remember(next);
   scheduleAutoUpdates();

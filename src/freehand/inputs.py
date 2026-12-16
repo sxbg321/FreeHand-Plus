@@ -206,8 +206,32 @@ def find_images(text: str, cwd: Path, max_bytes: int = 4_000_000) -> tuple[list[
 
 def clipboard_image() -> bytes | None:
     """The image on the clipboard as PNG bytes, or None. macOS reads it with osascript (PNG, or TIFF converted with
-    sips); Linux with wl-paste on Wayland or xclip on X11."""
+    sips); Windows with PowerShell + System.Windows.Forms; Linux with wl-paste on Wayland or xclip on X11."""
     try:
+        if sys.platform == "win32":
+            from freehand.runtime import shell
+            ps = shell.find_powershell()
+            if not ps:
+                return None
+            with tempfile.TemporaryDirectory() as tmp:
+                out_path = os.path.join(tmp, "clip.png")
+                script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "Add-Type -AssemblyName System.Drawing; "
+                    "$img = [System.Windows.Forms.Clipboard]::GetImage(); "
+                    "if ($null -ne $img) { "
+                    f"$img.Save('{out_path.replace(chr(39), chr(39) * 2)}', "
+                    "[System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose() }"
+                )
+                subprocess.run(
+                    [ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=8,
+                    **shell.detached_options(),
+                )
+                if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                    data = Path(out_path).read_bytes()
+                    return data or None
+            return None
         if sys.platform == "darwin":
             with tempfile.TemporaryDirectory() as tmp:
                 for cls, name in (("PNGf", "clip.png"), ("TIFF", "clip.tiff")):

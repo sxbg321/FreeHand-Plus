@@ -120,4 +120,45 @@ function createTray({
   };
 }
 
-module.exports = { createTray };
+const GLOBAL_TOGGLE_PRESETS = ["", "Alt+Space", "Ctrl+Alt+F", "Ctrl+Shift+Space"];
+
+function createGlobalToggle({ globalShortcut, onTrigger = () => {} }) {
+  let current = "";
+  let active = false;
+
+  function clear() {
+    if (current && globalShortcut && typeof globalShortcut.unregister === "function") {
+      try { globalShortcut.unregister(current); } catch { /* ignore */ }
+    }
+    current = "";
+    active = false;
+  }
+
+  function apply(accelerator) {
+    const next = typeof accelerator === "string" ? accelerator.trim() : "";
+    if (!GLOBAL_TOGGLE_PRESETS.includes(next)) {
+      throw new Error("Unsupported global shortcut preset.");
+    }
+    clear();
+    if (!next || !globalShortcut || typeof globalShortcut.register !== "function") {
+      return { accelerator: next, active: false };
+    }
+    try {
+      active = Boolean(globalShortcut.register(next, () => onTrigger()));
+      if (active) current = next;
+    } catch {
+      active = false;
+      current = "";
+    }
+    return { accelerator: next, active };
+  }
+
+  return {
+    apply,
+    clear,
+    get accelerator() { return current; },
+    get active() { return active; },
+  };
+}
+
+module.exports = { createTray, createGlobalToggle, GLOBAL_TOGGLE_PRESETS };

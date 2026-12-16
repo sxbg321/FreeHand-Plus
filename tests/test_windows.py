@@ -164,3 +164,39 @@ def test_windows_shell_setting_and_health_reporting(tmp_path):
         assert settings["windows_shells"]["active"] == "powershell"
     finally:
         client.close()
+
+
+def test_windows_clipboard_image_reads_png_via_powershell(monkeypatch):
+    seen = []
+    png_stub = b"\x89PNG\r\n\x1a\nfake-png-payload"
+
+    def fake_run(argv, **kwargs):
+        seen.append(argv)
+        assert "-STA" in argv
+        script = argv[-1]
+        # Extract the temporary output path from $img.Save('<path>', ...)
+        start = script.index("$img.Save('") + len("$img.Save('")
+        out_path = script[start:script.index("'", start)]
+        with open(out_path, "wb") as f:
+            f.write(png_stub)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(inputs.subprocess, "run", fake_run)
+    assert inputs.clipboard_image() == png_stub
+    assert seen and shell.is_powershell(seen[0])
+
+
+def test_windows_terminal_reports_shell_kind_and_available_shells(tmp_path):
+    terminal = WindowsTerminal(tmp_path, "offline-shell-meta", preferred_shell="powershell")
+    try:
+        snapshot = terminal.read()
+        assert snapshot["shell"] == "powershell"
+    finally:
+        terminal.close()
+    client = Client(tmp_path / "project")
+    try:
+        sid = session.create(tmp_path / "project", interactive=True).name
+        code, data = client.request(f"/api/workbench/terminals?session={sid}")
+        assert code == 200 and data["shells"]["powershell"]
+    finally:
+        client.close()
