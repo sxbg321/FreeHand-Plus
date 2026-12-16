@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import time
 from typing import Any
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 
 from freehand import mcp, session
 from freehand.runtime import auth
@@ -15,6 +20,44 @@ from freehand.workbench import WorkbenchError, endpoint, inside, require
 
 MCP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}")
+
+RUNTIME_GUIDES: dict[str, dict[str, str]] = {
+    "npx": {
+        "label": "Node.js (npx)",
+        "hint": "Install Node.js LTS to run npx-based MCP servers.",
+        "hint_zh": "需要安装 Node.js LTS 以运行基于 npx 的 MCP 服务。",
+        "install_win": "winget install OpenJS.NodeJS.LTS",
+        "install_unix": "brew install node  # or https://nodejs.org",
+    },
+    "node": {
+        "label": "Node.js",
+        "hint": "Install Node.js LTS.",
+        "hint_zh": "需要安装 Node.js LTS。",
+        "install_win": "winget install OpenJS.NodeJS.LTS",
+        "install_unix": "brew install node  # or https://nodejs.org",
+    },
+    "uvx": {
+        "label": "uv (uvx)",
+        "hint": "Install uv to run Python MCP servers via uvx.",
+        "hint_zh": "需要安装 uv 以通过 uvx 运行 Python MCP 服务。",
+        "install_win": 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+        "install_unix": "curl -LsSf https://astral.sh/uv/install.sh | sh",
+    },
+    "python": {
+        "label": "Python",
+        "hint": "Install Python 3.10+.",
+        "hint_zh": "需要安装 Python 3.10 及以上版本。",
+        "install_win": "winget install Python.Python.3.12",
+        "install_unix": "brew install python",
+    },
+    "docker": {
+        "label": "Docker",
+        "hint": "Install Docker Desktop to run containerized MCP servers.",
+        "hint_zh": "需要安装 Docker 以运行容器化 MCP 服务。",
+        "install_win": "winget install Docker.DockerDesktop",
+        "install_unix": "https://docs.docker.com/get-docker/",
+    },
+}
 
 MCP_PRESETS: list[dict[str, Any]] = [
     {
@@ -260,24 +303,85 @@ def _validate_mcp_spec(data: dict[str, Any]) -> dict[str, Any]:
     return spec
 
 
+def _find_command(cmd: str) -> str:
+    raw = str(cmd or "").strip()
+    if not raw:
+        return ""
+    found = shutil.which(raw)
+    if found:
+        return found
+    p = Path(raw)
+    return str(p) if p.is_file() else ""
+
+
+def _runtime_key(cmd: str) -> str:
+    stem = Path(str(cmd or "").strip()).stem.lower()
+    if stem in ("python3", "py"):
+        return "python"
+    return stem
+
+
+def _install_cmd(key: str) -> str:
+    guide = RUNTIME_GUIDES.get(key)
+    if not guide:
+        return ""
+    return guide["install_win"] if os.name == "nt" else guide["install_unix"]
+
+
+def detect_mcp_runtimes() -> list[dict[str, Any]]:
+    rows = []
+    for name in ("npx", "uvx", "python", "docker"):
+        path = _find_command(name) or (_find_command("python3") if name == "python" else "")
+        guide = RUNTIME_GUIDES[name]
+        rows.append({
+            "name": name,
+            "label": guide["label"],
+            "available": bool(path),
+            "path": path,
+            "hint": guide["hint"],
+            "hint_zh": guide["hint_zh"],
+            "install_command": _install_cmd(name),
+        })
+    return rows
+
+
 def list_mcp() -> dict[str, Any]:
     raw = mcp.servers(session.load_settings(), include_disabled=True)
     items = []
     for name, spec in raw.items():
         kind = "http" if spec.get("url") else "stdio"
+        cmd = str(spec.get("command") or "")
+        cmd_path = _find_command(cmd) if kind == "stdio" else ""
+        rkey = _runtime_key(cmd) if kind == "stdio" else ""
+        guide = RUNTIME_GUIDES.get(rkey)
         items.append({
             "name": name,
             "kind": kind,
             "enabled": not bool(spec.get("disabled")),
             "target": mcp.describe(spec),
-            "command": str(spec.get("command") or ""),
+            "command": cmd,
+            "command_available": True if kind == "http" else bool(cmd_path),
+            "command_path": cmd_path,
+            "missing_hint": "" if (kind == "http" or cmd_path or not guide) else guide["hint"],
+            "missing_hint_zh": "" if (kind == "http" or cmd_path or not guide) else guide["hint_zh"],
+            "install_command": "" if (kind == "http" or cmd_path) else _install_cmd(rkey),
             "args": list(spec.get("args") or []),
             "env": dict(spec.get("env") or {}),
             "cwd": str(spec.get("cwd") or ""),
             "url": str(spec.get("url") or ""),
             "headers": dict(spec.get("headers") or {}),
         })
-    return {"items": items, "presets": MCP_PRESETS}
+    presets = []
+    for preset in MCP_PRESETS:
+        cmd = str(preset.get("command") or "")
+        avail = True if preset.get("kind") == "http" else bool(_find_command(cmd))
+        rkey = _runtime_key(cmd)
+        presets.append({
+            **preset,
+            "command_available": avail,
+            "install_command": "" if avail else _install_cmd(rkey),
+        })
+    return {"items": items, "presets": presets, "runtimes": detect_mcp_runtimes()}
 
 
 def mutate_mcp(data: dict[str, Any]) -> dict[str, Any]:
@@ -523,3 +627,127 @@ def mutate_skill(data: dict[str, Any]) -> dict[str, Any]:
         temp.write_text(text, encoding="utf-8")
         os.replace(temp, target)
     return {"ok": True, "name": name}
+
+
+_GH_SHORTHAND = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/(.+))?$")
+_GH_BLOB = re.compile(r"^/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$")
+_GH_TREE = re.compile(r"^/([^/]+)/([^/]+)/tree/([^/]+)(?:/(.*))?$")
+_GH_REPO = re.compile(r"^/([^/]+)/([^/]+)/?$")
+
+
+def _validate_skill_url(url: str) -> str:
+    parsed = urlsplit(url)
+    require(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username
+            and not parsed.password and not parsed.fragment,
+            "Enter a valid https:// URL or GitHub owner/repo path.")
+    host = parsed.hostname.lower()
+    local = host in ("127.0.0.1", "localhost", "::1")
+    if not local:
+        require(parsed.scheme == "https", "Remote skill URLs must use HTTPS.")
+        ip = None
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            require(not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved),
+                    "Private or reserved IP addresses are not allowed.")
+    return url
+
+
+def resolve_skill_urls(raw: str) -> list[str]:
+    """Convert GitHub web links or owner/repo shorthands into raw SKILL.md candidate URLs."""
+    text = str(raw or "").strip()
+    require(0 < len(text) <= 2000, "Enter a GitHub link, owner/repo path, or HTTPS SKILL.md URL.")
+    if not text.startswith(("http://", "https://")):
+        m = _GH_SHORTHAND.fullmatch(text.strip("/"))
+        require(m is not None, "Use an https:// URL or GitHub shorthand like owner/repo/skills/my-skill.")
+        owner, repo, sub = m.group(1), m.group(2), (m.group(3) or "").strip("/")
+        suffix = sub if sub.lower().endswith(".md") else (f"{sub}/SKILL.md" if sub else "SKILL.md")
+        return [
+            f"https://raw.githubusercontent.com/{owner}/{repo}/main/{suffix}",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/master/{suffix}",
+        ]
+    url = _validate_skill_url(text)
+    parsed = urlsplit(url)
+    if parsed.hostname and parsed.hostname.lower() in ("github.com", "www.github.com"):
+        m = _GH_BLOB.fullmatch(parsed.path)
+        if m:
+            return [f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}/{m.group(4)}"]
+        m = _GH_TREE.fullmatch(parsed.path)
+        if m:
+            sub = (m.group(4) or "").strip("/")
+            suffix = f"{sub}/SKILL.md" if sub else "SKILL.md"
+            return [f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}/{suffix}"]
+        m = _GH_REPO.fullmatch(parsed.path)
+        if m:
+            owner, repo = m.group(1), m.group(2).removesuffix(".git")
+            return [
+                f"https://raw.githubusercontent.com/{owner}/{repo}/main/SKILL.md",
+                f"https://raw.githubusercontent.com/{owner}/{repo}/master/SKILL.md",
+            ]
+    return [url]
+
+
+class _NoUnsafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_skill_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _suggest_skill_name(text: str, source_url: str) -> str:
+    meta = session.front_matter(text[:8000])
+    candidates = [meta.get("name") or ""]
+    parts = [p for p in urlsplit(source_url).path.split("/") if p]
+    if parts:
+        last = parts[-1]
+        if last.lower() == "skill.md" and len(parts) >= 2:
+            candidates.append(parts[-2])
+        else:
+            candidates.append(re.sub(r"\.md$", "", last, flags=re.I))
+    for cand in candidates:
+        cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(cand).strip()).strip("-._")[:80]
+        if cleaned and SKILL_NAME.fullmatch(cleaned):
+            return cleaned
+    return "imported-skill"
+
+
+def fetch_skill(data: dict[str, Any]) -> dict[str, Any]:
+    """Download a remote SKILL.md for human review in the editor without writing it to disk."""
+    require(isinstance(data, dict), "Invalid skill fetch request.")
+    candidates = resolve_skill_urls(str(data.get("url") or ""))
+    opener = urllib.request.build_opener(_NoUnsafeRedirect)
+    last_error = "Could not fetch SKILL.md."
+    for url in candidates:
+        req = urllib.request.Request(url, headers={
+            "Accept": "text/plain, text/markdown, */*",
+            "User-Agent": auth.USER_AGENT,
+        })
+        try:
+            with opener.open(req, timeout=15) as reply:
+                raw = reply.read(524_289)
+            if len(raw) > 524_288:
+                raise WorkbenchError("Skill file exceeds the 512 KB limit.", 413)
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                raise WorkbenchError("Skill file must be UTF-8 text.", 415) from None
+            require(text.strip() and "\x00" not in text, "Fetched file is empty or binary.", 415)
+            meta = session.front_matter(text[:8000])
+            return {
+                "ok": True,
+                "name": _suggest_skill_name(text, url),
+                "description": " ".join((meta.get("description") or "").split())[:500],
+                "text": text,
+                "source_url": url,
+            }
+        except WorkbenchError:
+            raise
+        except urllib.error.HTTPError as exc:
+            last_error = f"HTTP {exc.code} fetching {url}"
+            if exc.code == 404 and url != candidates[-1]:
+                continue
+            raise WorkbenchError(last_error, 502, code="skill_fetch_http") from None
+        except OSError as exc:
+            raise WorkbenchError(f"Could not reach remote host: {exc}", 502, code="skill_fetch_network") from None
+    raise WorkbenchError(last_error, 502, code="skill_fetch_failed")

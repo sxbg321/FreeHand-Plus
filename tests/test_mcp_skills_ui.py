@@ -1,9 +1,15 @@
 """Offline tests for graphical MCP server and Agent Skills management."""
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
+import threading
 
-from freehand import mcp, session
+import pytest
+
+from freehand import mcp, mcp_skills, session
+from freehand.runtime import auth
+from freehand.workbench import WorkbenchError
 from test_server import Client
 
 FAKE_MCP_SERVER = """
@@ -152,3 +158,78 @@ def test_skills_graphical_manager_user_project_and_toggle(tmp_path):
         assert "my-review" in {s["name"] for s in session.skills(project, project=True)}
     finally:
         client.close()
+
+
+def test_mcp_runtime_dependency_detection_and_missing_command_hint(tmp_path):
+    client = Client(tmp_path / "project")
+    try:
+        code, res = client.request("/api/workbench/mcp", {
+            "operation": "save",
+            "name": "missing-bin",
+            "kind": "stdio",
+            "command": "nonexistent_mcp_cmd_xyz",
+            "args": [],
+        })
+        assert code == 200 and res["ok"]
+
+        code, listed = client.request("/api/workbench/mcp")
+        assert code == 200
+        rt_names = {r["name"] for r in listed["runtimes"]}
+        assert {"npx", "uvx", "python", "docker"} <= rt_names
+        assert any(r["name"] == "python" and r["available"] for r in listed["runtimes"])
+        srv = next(i for i in listed["items"] if i["name"] == "missing-bin")
+        assert srv["command_available"] is False
+    finally:
+        client.close()
+
+
+def test_skill_github_url_resolution_and_fetch_for_review(tmp_path):
+    assert mcp_skills.resolve_skill_urls("https://github.com/acme/repo/blob/main/skills/foo/SKILL.md") == [
+        "https://raw.githubusercontent.com/acme/repo/main/skills/foo/SKILL.md",
+    ]
+    assert mcp_skills.resolve_skill_urls("https://github.com/acme/repo/tree/dev/skills/bar") == [
+        "https://raw.githubusercontent.com/acme/repo/dev/skills/bar/SKILL.md",
+    ]
+    assert mcp_skills.resolve_skill_urls("acme/repo/skills/baz") == [
+        "https://raw.githubusercontent.com/acme/repo/main/skills/baz/SKILL.md",
+        "https://raw.githubusercontent.com/acme/repo/master/skills/baz/SKILL.md",
+    ]
+    for bad in ("http://example.com/SKILL.md", "https://192.168.1.5/SKILL.md", "not a url"):
+        with pytest.raises(WorkbenchError):
+            mcp_skills.resolve_skill_urls(bad)
+
+    skill_body = "---\nname: remote-audit\ndescription: Audit Python dependencies safely\n---\n# Audit\nRun checks.\n"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/skills/remote-audit/SKILL.md":
+                raw = skill_body.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    client = Client(tmp_path / "project")
+    try:
+        url = f"http://127.0.0.1:{srv.server_port}/skills/remote-audit/SKILL.md"
+        code, got = client.request("/api/workbench/skill-fetch", {"url": url})
+        assert code == 200 and got["ok"]
+        assert got["name"] == "remote-audit"
+        assert got["description"] == "Audit Python dependencies safely"
+        assert got["text"] == skill_body
+        assert got["source_url"] == url
+        # Fetching only previews for human review; nothing is saved to disk yet.
+        assert not (auth.home() / "skills" / "remote-audit" / "SKILL.md").exists()
+    finally:
+        client.close()
+        srv.shutdown()
+        srv.server_close()

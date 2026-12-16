@@ -3478,6 +3478,31 @@
         });
         nodes.push(heading(tr("MCP servers", "MCP 服务"), exportBtn, importBtn, presetsBtn, addBtn));
 
+        // Runtime dependency bar (npx, uvx, python, docker) with one-click copyable install hints.
+        if (Array.isArray(data.runtimes) && data.runtimes.length) {
+          const rtBar = el("div", "mcp-runtimes");
+          rtBar.append(el("span", "usage-bar-label", tr("Runtimes:", "运行依赖：")));
+          for (const rt of data.runtimes) {
+            const pill = el("button", `mcp-rt-pill ${rt.available ? "ok" : "miss"}`,
+              `${rt.name} ${rt.available ? "✓" : "✗"}`);
+            pill.type = "button";
+            pill.title = rt.available
+              ? `${rt.label}: ${rt.path}`
+              : `${tr(rt.hint, rt.hint_zh)}\n${tr("Click to copy install command:", "点击复制安装命令：")} ${rt.install_command}`;
+            pill.addEventListener("click", async () => {
+              if (rt.available) {
+                toast(`${rt.label}: ${rt.path}`);
+              } else if (rt.install_command) {
+                await navigator.clipboard.writeText(rt.install_command).catch(() => {});
+                toast(tr(`Missing ${rt.name}. Install command copied: ${rt.install_command}`,
+                  `未检测到 ${rt.name}，已复制安装命令：${rt.install_command}`));
+              }
+            });
+            rtBar.append(pill);
+          }
+          nodes.push(rtBar);
+        }
+
         if (mode === "presets") {
           const grid = el("div", "preset-grid");
           for (const preset of data.presets || []) {
@@ -3485,6 +3510,11 @@
             const w = el("div", "what");
             w.append(el("b", "", tr(preset.label, preset.label_zh)),
               el("span", "", tr(preset.description, preset.description_zh)));
+            if (preset.command_available === false) {
+              const warn = el("span", "mcp-missing-note",
+                tr(`Missing ${preset.command}`, `缺少 ${preset.command} 运行时`));
+              w.append(warn);
+            }
             const use = button(tr("Use preset", "使用模板"), () => {
               editing = {
                 name: preset.name, kind: preset.kind, enabled: true,
@@ -3615,6 +3645,19 @@
             }, srv.name);
             const row = card(srv.name, srv.target, badge, sw, checkBtn, editBtn, removeBtn);
             if (!srv.enabled) row.classList.add("is-disabled");
+            if (srv.command_available === false) {
+              const warn = el("span", "mcp-missing-note",
+                tr(`Missing command: ${srv.command}`, `未检测到命令：${srv.command}`)
+                + (srv.missing_hint ? ` · ${tr(srv.missing_hint, srv.missing_hint_zh)}` : ""));
+              row.querySelector(".what")?.append(warn);
+              if (srv.install_command) {
+                const copyInstall = button(tr("Copy install", "复制安装命令"), async () => {
+                  await navigator.clipboard.writeText(srv.install_command);
+                  toast(tr(`Copied: ${srv.install_command}`, `已复制安装命令：${srv.install_command}`));
+                }, "quiet-btn");
+                row.append(copyInstall);
+              }
+            }
             renderToolInspector(srv, inspector);
             box.append(row, inspector);
             nodes.push(box);
@@ -3627,7 +3670,8 @@
     async skills(body, sid) {
       let data = await request("skills", sid ? { session: sid } : {});
       if (!active(body)) return;
-      let query = "", scope = "all", previewMode = false, showTemplates = false, editing = false;
+      let query = "", scope = "all", previewMode = false, showTemplates = false, showRemote = false, editing = false;
+      let importedSource = "";
       const about = (words) => ((words || "").match(/^description:\s*["']?(.+?)["']?\s*$/m) || [])[1] || "";
       const name = textBox("", "text", "release-notes");
       const desc = textBox("", "text", tr("Short description of when to use this skill", "简述适用场景，便于模型自动匹配"));
@@ -3665,13 +3709,21 @@
           if (!previewPane.innerHTML) previewPane.textContent = bodyMd;
         }
       };
-      const edit = (skill, asCopy = false) => {
+      const sourceNote = el("div", "mcp-test-ok");
+      sourceNote.hidden = true;
+      const edit = (skill, asCopy = false, remoteUrl = "") => {
         name.value = skill ? (asCopy ? `${skill.name}-copy` : skill.name) : "";
         content.input.value = skill ? skill.text : "";
         desc.value = skill ? (skill.description || about(skill.text)) : "";
+        importedSource = remoteUrl || "";
+        sourceNote.hidden = !importedSource;
+        sourceNote.textContent = importedSource
+          ? tr(`Fetched from ${importedSource}. Review carefully before saving.`,
+            `已从 ${importedSource} 拉取。请仔细审阅内容后再点击保存。`) : "";
         editing = Boolean(skill && !asCopy);
         previewMode = false;
         showTemplates = false;
+        showRemote = false;
         sheet.hidden = false;
         updatePreview();
         drawList();
@@ -3694,7 +3746,7 @@
       });
       const nameRow = card(tr("Name", "名称"), tr("Letters, digits and dashes", "字母、数字和连字符"), name);
       const descRow = card(tr("Description", "描述"), tr("Synced to YAML frontmatter.", "自动同步至 YAML 头部描述。"), desc);
-      sheet.append(heading(tr("Write a skill", "编写技能"), modeSwitch), nameRow, descRow, content.wrap, previewPane,
+      sheet.append(heading(tr("Write a skill", "编写技能"), modeSwitch), sourceNote, nameRow, descRow, content.wrap, previewPane,
         actions(tr("Review a skill before you save it: conversations follow it.", "保存前请检查：会话会照做。"),
           button(tr("Cancel", "取消"), () => { sheet.hidden = true; }, "quiet-btn"),
           button(tr("Save skill", "保存技能"), async () => {
@@ -3714,9 +3766,34 @@
       const filterBar = el("div", "usage-billing-bar");
       filterBar.append(searchBox, scopeSel);
       const templatesHost = el("div");
+      const remoteHost = el("div");
       const listHost = el("div");
 
       const drawList = () => {
+        remoteHost.replaceChildren();
+        if (showRemote) {
+          const box = el("div", "settings-block transfer-sheet");
+          const urlBox = textBox("", "text",
+            "https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md");
+          urlBox.setAttribute("aria-label", tr("GitHub or SKILL.md URL", "GitHub 链接或 SKILL.md 地址"));
+          const fetchBtn = button(tr("Fetch & review", "拉取并审阅"), async () => {
+            if (!urlBox.value.trim()) { urlBox.focus(); return; }
+            const got = await post("skill-fetch", { url: urlBox.value.trim() });
+            edit({ name: got.name, description: got.description, text: got.text }, false, got.source_url);
+            toast(tr("Skill fetched for review", "已拉取技能，请审阅后保存"));
+          }, "ink");
+          urlBox.addEventListener("keydown", (e) => { if (e.key === "Enter") fetchBtn.click(); });
+          box.append(
+            heading(tr("Import skill from GitHub / URL", "从 GitHub / URL 导入技能"),
+              button(tr("Close", "关闭"), () => { showRemote = false; drawList(); }, "quiet-btn")),
+            card(tr("Source link or shorthand", "链接或仓库简写"),
+              tr("Supports GitHub blob/tree links, owner/repo/path, or HTTPS SKILL.md URLs. Nothing is saved until you review it.",
+                "支持 GitHub 文件/目录链接、owner/repo/子路径 简写或 HTTPS SKILL.md 地址；仅拉取至编辑器审阅，不会自动写入。"),
+              urlBox),
+            actions("", fetchBtn),
+          );
+          remoteHost.append(box);
+        }
         templatesHost.replaceChildren();
         if (showTemplates) {
           const grid = el("div", "preset-grid");
@@ -3780,10 +3857,11 @@
       drawList();
       body.replaceChildren(
         heading(tr("Your skills", "技能管理"),
-          button(tr("Templates", "模板库"), () => { showTemplates = !showTemplates; drawList(); }),
+          button(tr("From GitHub", "从 GitHub 导入"), () => { showRemote = !showRemote; showTemplates = false; drawList(); }),
+          button(tr("Templates", "模板库"), () => { showTemplates = !showTemplates; showRemote = false; drawList(); }),
           button(tr("Import…", "导入…"), () => upload.click()),
           button(tr("New skill", "新建技能"), () => edit(null), "ink")),
-        filterBar, templatesHost, listHost, upload, sheet,
+        filterBar, remoteHost, templatesHost, listHost, upload, sheet,
       );
     },
     async appearance(body) {
@@ -3899,6 +3977,24 @@
               toast(on ? tr("Close minimizes to tray", "已开启关闭时最小化到托盘")
                 : tr("Close quits Freehand", "已设为关闭窗口时退出"));
             }, tr("Minimize to tray on close", "关闭窗口时最小化到托盘"))));
+          const globalKey = select([
+            ["", tr("Off", "关闭")],
+            ["Alt+Space", "Alt+Space"],
+            ["Ctrl+Alt+F", "Ctrl+Alt+F"],
+            ["Ctrl+Shift+Space", "Ctrl+Shift+Space"],
+          ], dp.globalToggleShortcut || "", async (value) => {
+            const updated = await desktop.setDesktopPrefs({ globalToggleShortcut: value });
+            if (!value) toast(tr("Global shortcut disabled", "已关闭全局唤起快捷键"));
+            else if (updated.globalShortcutActive) toast(tr(`Global shortcut set: ${value}`, `全局唤起快捷键已启用：${value}`));
+            else toast(tr(`Could not register ${value} (already in use by another app)`,
+              `${value} 已被其他应用占用，请换用其他组合键`));
+          });
+          globalKey.setAttribute("aria-label", tr("Global show/hide shortcut", "全局唤起快捷键"));
+          const keyNote = dp.globalToggleShortcut
+            ? (dp.globalShortcutActive ? tr("Press anywhere to show or hide Freehand.", "在任意界面按下即可唤出或隐藏窗口（已生效）。")
+              : tr("Selected shortcut is busy in another app.", "当前快捷键可能已被其他软件占用，可换用其他组合。"))
+            : tr("Summon or hide Freehand from any app.", "在任意应用中一键唤出或隐藏 Freehand 窗口。");
+          help.push(card(tr("Global shortcut", "全局唤起快捷键"), keyNote, globalKey));
           const channel = select([["preview", tr("Preview", "预览版")], ["stable", tr("Stable", "稳定版")]],
             dp.updateChannel || "preview", async (value) => {
               await desktop.setDesktopPrefs({ updateChannel: value });

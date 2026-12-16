@@ -521,8 +521,10 @@ class Workbench:
                             *(["--cached"] if staged else []), "--", path)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
+            shells = shell.windows_shells(session.load_settings().get("windows_shell")) if os.name == "nt" else None
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
-                              if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
+                              if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)],
+                    **({"shells": shells} if shells else {})}
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
             require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")
@@ -550,7 +552,7 @@ class Workbench:
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
                       "connection-discover", "connection-probe", "limits-install", "mcp-test",
-                      "team", "team-run", "team-stop", "team-handoff"):
+                      "skill-fetch", "team", "team-run", "team-stop", "team-handoff"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -656,6 +658,9 @@ class Workbench:
         if action == "mcp-test":
             from freehand import mcp_skills
             return mcp_skills.test_mcp(data)
+        if action == "skill-fetch":
+            from freehand import mcp_skills
+            return mcp_skills.fetch_skill(data)
         if action == "skill":
             from freehand import mcp_skills
             return mcp_skills.mutate_skill(data)
