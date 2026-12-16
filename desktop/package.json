@@ -35,6 +35,7 @@
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",
+      "tray.js",
       "updates.js"
     ],
     "mac": {

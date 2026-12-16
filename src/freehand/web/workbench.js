@@ -2960,6 +2960,34 @@
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
+      if (desktop?.getDesktopPrefs) {
+        const dp = await desktop.getDesktopPrefs().catch(() => null);
+        if (dp && active(body)) {
+          help.push(card(tr("System tray", "系统托盘"),
+            tr("Minimize to system tray instead of quitting when closing the window.",
+              "关闭窗口时最小化到系统托盘，保持后台运行。"),
+            toggle(Boolean(dp.minimizeToTray), async (on) => {
+              await desktop.setDesktopPrefs({ minimizeToTray: on });
+              toast(on ? tr("Close minimizes to tray", "已开启关闭时最小化到托盘")
+                : tr("Close quits Freehand", "已设为关闭窗口时退出"));
+            }, tr("Minimize to tray on close", "关闭窗口时最小化到托盘"))));
+          const channel = select([["preview", tr("Preview", "预览版")], ["stable", tr("Stable", "稳定版")]],
+            dp.updateChannel || "preview", async (value) => {
+              await desktop.setDesktopPrefs({ updateChannel: value });
+              toast(tr("Update channel saved", "更新通道已保存"));
+            });
+          channel.setAttribute("aria-label", tr("Update channel", "更新通道"));
+          help.push(card(tr("Automatic updates", "自动检查更新"),
+            tr("Check for new versions at startup and periodically in the background.",
+              "启动时及后台定期检查新版本更新。"),
+            channel,
+            toggle(dp.autoCheckUpdates !== false, async (on) => {
+              await desktop.setDesktopPrefs({ autoCheckUpdates: on });
+              toast(on ? tr("Automatic update checks enabled", "已开启自动检查更新")
+                : tr("Automatic update checks disabled", "已关闭自动检查更新"));
+            }, tr("Automatic updates", "自动检查更新"))));
+        }
+      }
       if (desktop?.checkUpdates) help.push(card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
       const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,

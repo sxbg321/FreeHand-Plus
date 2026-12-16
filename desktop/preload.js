@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("freehandDesktop", {
   saveAs: (name) => ipcRenderer.invoke("save-as", String(name)),
   restartService: () => ipcRenderer.invoke("restart-service"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
+  getDesktopPrefs: () => ipcRenderer.invoke("get-desktop-prefs"),
+  setDesktopPrefs: (patch) => ipcRenderer.invoke("set-desktop-prefs", patch),
   saveUIState: (changes) => ipcRenderer.invoke("save-ui-state", changes),
   ackUIState: (changes) => ipcRenderer.invoke("ack-ui-state", changes),
   lastFolder: () => ipcRenderer.invoke("last-folder"),

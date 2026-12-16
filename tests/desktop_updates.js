@@ -268,3 +268,33 @@ test("RPM updates offer a manual RPM download, never native installation or anot
       : `${base}/download/v0.2.0/freehand-desktop-0.2.0.x86_64.rpm`);
   }
 });
+
+test("Windows NSIS uses native auto-update and portable ZIP opens the matching Windows archive", async () => {
+  const winAssets = ["Freehand-Setup-0.2.0.exe", "Freehand-Windows-0.2.0-x64.zip"];
+  const published = release("0.2.0", {
+    assets: winAssets.map((name) => ({ name, browser_download_url: `${base}/download/v0.2.0/${name}` })),
+  });
+  const nsis = fixture({
+    platform: "win32", arch: "x64", packageType: "nsis", language: "zh",
+    releases: async () => [published],
+  });
+  nsis.engine.checkForUpdates = async () => ({
+    updateInfo: { version: "0.2.0", files: [{ url: "Freehand-Setup-0.2.0.exe", sha512: "win-hash" }] },
+  });
+  nsis.answers.push(0, 0);
+  const res = await nsis.check();
+  assert.match(res.message, /重启并安装/);
+  assert.equal(nsis.count("download"), 1);
+  assert.equal(nsis.count("quit"), 1);
+
+  const portable = fixture({
+    platform: "win32", arch: "x64", packageType: "portable", language: "zh",
+    releases: async () => [published],
+  });
+  portable.answers.push(0);
+  const resPortable = await portable.check();
+  assert.match(resPortable.message, /官方下载/);
+  assert.equal(portable.count("updater"), 0);
+  assert.equal(portable.calls.find(([name]) => name === "open")[1],
+    `${base}/download/v0.2.0/Freehand-Windows-0.2.0-x64.zip`);
+});

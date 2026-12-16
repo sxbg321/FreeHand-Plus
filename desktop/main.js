@@ -5,7 +5,7 @@
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
 // shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
 // ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -20,9 +20,12 @@ const WINDOWS = process.platform === "win32";
 const CLI = WINDOWS ? "freehand.exe" : "freehand";
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
+const { createTray } = require("./tray");
 const INSTALL = WINDOWS ? "Extract the complete Freehand Windows archive again."
   : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
+let trayController = null;
+let updateTimer = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
@@ -90,6 +93,74 @@ const selectedFolder = () => {
 };
 const lastFolder = () => selectedFolder() || os.homedir();
 const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) remember({ folder }); };
+
+function getDesktopPrefs() {
+  const state = readState();
+  const metadata = require("./package.json");
+  return {
+    minimizeToTray: state.minimizeToTray !== undefined ? Boolean(state.minimizeToTray) : WINDOWS,
+    autoCheckUpdates: state.autoCheckUpdates !== undefined ? Boolean(state.autoCheckUpdates) : true,
+    updateChannel: ["preview", "stable"].includes(state.updateChannel)
+      ? state.updateChannel : (metadata.freehandUpdateChannel || "preview"),
+    platform: process.platform,
+    version: app.getVersion(),
+  };
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  trayController?.refresh();
+}
+
+function toggleWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isVisible() && !win.isMinimized()) {
+    win.hide();
+    trayController?.refresh();
+  } else {
+    showWindow();
+  }
+}
+
+function setupTray() {
+  if (SMOKE || trayController) return;
+  trayController = createTray({
+    Tray,
+    Menu,
+    nativeImage,
+    iconPath: ICON,
+    platform: process.platform,
+    getLanguage: () => desktopLanguage || (WINDOWS ? "zh" : "en"),
+    getPrefs: () => getDesktopPrefs(),
+    isVisible: () => Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()),
+    onToggleWindow: () => toggleWindow(),
+    onNewSession: () => { showWindow(); tell("new"); },
+    onCheckUpdates: async () => {
+      const result = await checkUpdates();
+      showWindow();
+      dialog.showMessageBox(win, { type: "info", message: result.message });
+    },
+    onRestartService: () => { restartService(true).catch(() => {}); },
+    onTogglePref: (key, value) => {
+      remember({ [key]: Boolean(value) });
+      if (key === "autoCheckUpdates") scheduleAutoUpdates();
+      trayController?.refresh();
+    },
+    onQuit: () => { app.isQuitting = true; app.quit(); },
+  });
+  trayController.init();
+}
+
+function scheduleAutoUpdates() {
+  if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+  if (DEVELOPMENT || SMOKE || !getDesktopPrefs().autoCheckUpdates) return;
+  updateTimer = setInterval(() => {
+    if (getDesktopPrefs().autoCheckUpdates) checkUpdates().catch(() => {});
+  }, 6 * 60 * 60 * 1000);
+}
 
 function serviceEnvironment() {
   if (!WINDOWS) return process.env;
@@ -255,11 +326,22 @@ function createWindow(url) {
     require("./development").install(win.webContents.session,
       path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
   }
-  win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
+  win.on("close", (event) => {
+    if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() });
+    if (!SMOKE && !app.isQuitting && getDesktopPrefs().minimizeToTray && trayController?.instance) {
+      event.preventDefault();
+      win.hide();
+      trayController.refresh();
+      trayController.notifyMinimized();
+    }
+  });
+  win.on("show", () => trayController?.refresh());
+  win.on("hide", () => trayController?.refresh());
   win.on("focus", () => {
     notices.clear();
     unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
+    trayController?.setUnseen(0);
     win.flashFrame(false);
   });
   // The window shows Freehand's own page and nothing else: links the model writes open in the browser.
@@ -348,6 +430,7 @@ ipcMain.on("attention", (event) => {                 // a turn ended while the p
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
   if (app.dock) app.dock.setBadge(String(unseenTurns)); else win.flashFrame(true);
+  trayController?.setUnseen(unseenTurns);
 });
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
@@ -362,12 +445,19 @@ if (SMOKE) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "freeha
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on("before-quit", () => { app.isQuitting = true; });   // the server and its running turns carry on
-  app.on("window-all-closed", () => app.quit());
+  app.on("second-instance", () => { showWindow(); });
+  app.on("before-quit", () => {
+    app.isQuitting = true;
+    if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+    trayController?.destroy();
+  });   // the server and its running turns carry on
+  app.on("window-all-closed", () => {
+    if (SMOKE || app.isQuitting || !trayController?.instance) app.quit();
+  });
   app.whenReady().then(async () => {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
     buildMenu();
+    setupTray();
     await launchWithRecovery();
   });
 }
@@ -435,7 +525,8 @@ async function launchWithRecovery() {
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
-        if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
+        scheduleAutoUpdates();
+        if (!DEVELOPMENT && !SMOKE && getDesktopPrefs().autoCheckUpdates) setTimeout(() => checkUpdates(), 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
@@ -486,20 +577,25 @@ ipcMain.handle("ack-ui-state", (event, changes) => {
   recovery.ack(recoveryPath(), changes);
 });
 let installedUpdates = null;
+let installedUpdatesKey = "";
 async function checkUpdates() {
-  if (WINDOWS) return { message: t("This Windows preview is updated by replacing its extracted folder.",
-    "将新版本解压到另一个文件夹即可试用，原有设置和会话会继续保留。") };
-  if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
-  if (!installedUpdates) {
-    const metadata = require("./package.json");
+  if (DEVELOPMENT) {
+    return { message: t("Updates are available in installed releases, not development builds.",
+      "自动更新仅在正式安装包或发布版本中可用，开发模式不执行更新。") };
+  }
+  const prefs = getDesktopPrefs();
+  const metadata = require("./package.json");
+  const key = `${prefs.updateChannel}:${desktopLanguage || "en"}`;
+  if (!installedUpdates || installedUpdatesKey !== key) {
     let packageType = process.env.APPIMAGE ? "AppImage" : "";
-    if (process.platform === "linux" && !packageType) {
+    if ((process.platform === "linux" || WINDOWS) && !packageType) {
       try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
-      catch { /* unpacked Linux builds use manual downloads */ }
+      catch { packageType = WINDOWS ? "portable" : ""; }
     }
     const { createUpdates, prepareMacInstall } = require("./updates");
     installedUpdates = createUpdates({ currentVersion: app.getVersion(),
-      channel: metadata.freehandUpdateChannel, macSigned: metadata.freehandMacSigned === true,
+      channel: prefs.updateChannel, macSigned: metadata.freehandMacSigned === true,
+      repo: metadata.freehandUpdateRepo, language: desktopLanguage || (WINDOWS ? "zh" : "en"),
       platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
       getUpdater: () => require("electron-updater").autoUpdater,
       showDialog: (options) => dialog.showMessageBox(win, options), openExternal: (url) => shell.openExternal(url),
@@ -509,6 +605,7 @@ async function checkUpdates() {
         await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage?.flush()");
       },
     });
+    installedUpdatesKey = key;
   }
   return installedUpdates();
 }
@@ -516,12 +613,33 @@ ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   return checkUpdates();
 });
+ipcMain.handle("get-desktop-prefs", (event) => {
+  if (!trusted(event)) throw new Error("Untrusted window");
+  return getDesktopPrefs();
+});
+ipcMain.handle("set-desktop-prefs", (event, patch) => {
+  if (!trusted(event) || !patch || typeof patch !== "object") throw new Error("Invalid desktop preferences.");
+  const next = {};
+  if (typeof patch.minimizeToTray === "boolean") next.minimizeToTray = patch.minimizeToTray;
+  if (typeof patch.autoCheckUpdates === "boolean") next.autoCheckUpdates = patch.autoCheckUpdates;
+  if (patch.updateChannel !== undefined) {
+    if (!["preview", "stable"].includes(patch.updateChannel)) throw new Error("Invalid update channel.");
+    next.updateChannel = patch.updateChannel;
+    installedUpdates = null;
+  }
+  remember(next);
+  scheduleAutoUpdates();
+  trayController?.refresh();
+  return getDesktopPrefs();
+});
 ipcMain.handle("set-language", (event, language) => {
   if (!trusted(event) || !["en", "zh"].includes(language)) throw new Error("Invalid language request.");
   if (desktopLanguage === language) return;
   desktopLanguage = language;
+  installedUpdates = null;
   remember({ language });
   buildMenu();
+  trayController?.refresh();
 });
 
 ipcMain.handle("set-shortcuts", (event, keys) => {
