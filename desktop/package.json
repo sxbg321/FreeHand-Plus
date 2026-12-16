@@ -91,5 +91,6 @@
     "node": ">=22.12.0"
   },
   "freehandUpdateChannel": "preview",
+  "freehandUpdateRepo": "sxbg321/FreeHand-Plus",
   "freehandMacSigned": false
 }

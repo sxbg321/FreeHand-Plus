@@ -1,11 +1,11 @@
 # FreeHand Plus · Windows 中文 AI 编程助手
 
 用中文描述任务，让 AI 在本机改文件、跑测试，再在同一窗口逐行查看改动。
-可以用自己的 DeepSeek、通义千问、Kimi 等 API，也可以接入 Ollama 或 LM Studio 运行的本地模型。
+支持 **14 家国内常用模型服务商预设**、自建 OpenAI 兼容网关，以及 Ollama / LM Studio 本地模型。
 
-**[下载 Windows x64 便携版][zip]** · [版本说明][release] · [SHA-256 校验][hash] · [快速开始](#快速开始) · [English](#english)
+**[下载 Windows x64 便携版 (v0.1.5-plus.3)][zip]** · [版本说明][release] · [SHA-256 校验][hash] · [快速开始](#快速开始) · [English](#english)
 
-基于 [Microsoft Research FreeHand][upstream] 的社区桌面版，默认简体中文，可切换英文。无需 WSL。
+基于 [Microsoft Research FreeHand][upstream] 的社区桌面版，默认简体中文，可切换英文。**原生支持 PowerShell，无需 WSL，也不再强依赖 Git Bash。**
 
 ![FreeHand Plus 中文工作台，中间列出 5 个测试结果，右侧逐行展示两个 Python 文件的新增代码](docs/assets/plus/workspace.png)
 
@@ -14,16 +14,27 @@
 这次任务生成了 `duration.py` 和 `test_duration.py`。点开右侧的 **改动**，就能核对为什么 90,000 秒显示为
 `25:00:00`。截图来自 Windows 便携版，文件写入和 5 个测试都在本机实际执行。模型回复和用量由本地模拟服务提供，仅作界面演示。
 
+## 核心亮点
+
+- **原生 PowerShell 支持，解除 Git Bash 强依赖**：Windows 10/11 开箱即用；未安装 Git Bash 时自动回退到原生 PowerShell（支持 `pwsh.exe` / `powershell.exe`、UTF-8 中文编码与进程树取消），已装 Git Bash 时也可在 **设置 → 通用 → Windows 命令行环境** 中自由切换。
+- **14 家国内模型预设 + 模型自动导入 + 识图控制**：内置 DeepSeek、通义千问（百炼）、月之暗面 Kimi、智谱 GLM、MiniMax、硅基流动、火山方舟（豆包）、腾讯混元、百度千帆、阶跃星辰、零一万物、百川智能、讯飞星火与魔搭社区；支持自动拉取模型列表与上下文/识图元数据。
+- **连接测试、延迟测试与实际识图能力测试**：支持一键测试连通性、流式首字延迟（TTFT）与 3 轮往返平均/最小/最大延迟，以及本机随机色块图实测识图能力（测试通过后可一键写入识图配置）。
+- **模型配置导入 / 导出**：在 **设置 → 模型** 中一键导出/导入 JSON 配置（支持重命名、覆盖、跳过三种冲突策略），默认不包含密钥便于安全分享，个人备份时可按需勾选包含已保存密钥。
+- **Token 消耗与人民币（¥）费用统计**：在 **设置 → 用量** 支持 `¥ 人民币 / $ 美元 / 双币` 切换、自定义美元兑人民币汇率、内置国产模型人民币单价表与自定义模型单价、缓存命中率与按模型明细表，以及账单 CSV 导出。
+- **系统托盘与自动更新**：支持关闭窗口最小化到托盘后台驻留、未读回复托盘提示与快捷菜单，以及 Windows 安装版自动更新 / 便携版新版本检测与通道切换（预览版 / 稳定版）。
+- **MCP 与 Skills 图形化管理**：可视化管理 Stdio / HTTP MCP 服务，内置 8 个常用预设模板、动态环境变量/请求头编辑器、Claude / Cursor `mcpServers` JSON 导入导出、工具 Schema 查看与在线试运行；Skills 支持用户/项目技能筛选、启停开关、模板库与 Markdown 实时预览。
+- **多智能体协作工作台**：在右侧面板打开 **多智能体**，内置「开发 + 审查接力」「多模型并行对比」「架构 → 开发 → 测试流水线」预设与自定义团队，支持并行广播、流水线接力、跨智能体交接（Handoff）与结果汇总对比（Synthesize）。
+
 ## 快速开始
 
 > [!WARNING]
-> 当前为未签名预览版。模型能以你的 Windows 账户权限执行命令，默认没有沙箱，也不会逐条请求确认。
+> 当前为未签名社区预览版。模型能以你的 Windows 账户权限执行命令，默认没有沙箱，也不会逐条请求确认。
 > 请先用临时目录或仓库副本试用。项目内容可能发给你选择的模型服务，请只连接可信地址。详见[安全说明](docs/security.md)。
 
-1. **准备环境。** 安装 [Git for Windows][git]，为命令执行和集成终端提供 Git Bash。便携版已包含应用所需的 Python 和 Electron。
-2. **打开程序。** 完整解压 [v0.1.5-plus.2 的 ZIP][zip]，双击 `Freehand Windows.exe`。保留同目录下的文件和 `resources`。
-3. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务，按需填写密钥。点击 **获取模型**，选好模型后点 **添加连接**。
-4. **试跑一次。** 保持顶部为 **对话**，让它「新建 hello.txt，写入你好，再读出文件内容」。点回复下方的文件改动查看结果。
+1. **打开程序。** 完整解压 [v0.1.5-plus.3 的 ZIP][zip]，双击 `Freehand Windows.exe`。便携版已包含 Python 和 Electron，无需 WSL，未安装 Git Bash 时直接使用系统原生 PowerShell（如需使用 Git 面板或 Git Bash，可按需安装 [Git for Windows][git]）。
+2. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务商预设或自定义接口，填写密钥后点 **获取模型**，选好模型点击 **添加连接**。也可直接点击 **导入配置** 批量导入 JSON。
+3. **测试能力。** 点击 **测试连接**、**测试延迟** 或 **测试识图** 验证接口连通性、首字延迟与真实识图能力。
+4. **试跑一次。** 保持顶部为 **对话**，让它「新建 hello.txt，写入你好，再读出文件内容」。点回复下方的文件改动查看结果，或打开右侧 **多智能体** 面板体验多模型并行协作。
 
 每个独立对话都有自己的工作文件夹。选择项目文件夹后，命令会直接在该项目内执行。项目需要的编译器、运行时和依赖仍需自行准备。
 
@@ -31,67 +42,69 @@
 
 | 你已有的服务 | 在「添加连接」里怎么选 |
 | --- | --- |
-| 国内模型服务 | 选择 DeepSeek、通义千问（百炼）、Kimi、智谱 GLM、MiniMax、硅基流动、火山方舟（豆包）或腾讯混元 |
+| 国内主流模型服务（14 家） | 选择 DeepSeek、通义千问（百炼）、月之暗面 Kimi、智谱 GLM、MiniMax、硅基流动、火山方舟（豆包）、腾讯混元、百度千帆、阶跃星辰、零一万物、百川智能、讯飞星火或魔搭社区（ModelScope） |
 | 本地模型 | 先在 Ollama 或 LM Studio 启动模型服务，再选对应入口 |
-| 自建网关或第三方 API | 选择 **自定义兼容服务**，填写 OpenAI 兼容地址，按服务要求选择 Chat Completions 或 Responses |
+| 自建网关或第三方 API | 选择 **自定义兼容服务**，填写 OpenAI 兼容地址，按服务要求选择 Chat Completions、Responses 或 Anthropic |
 
-![模型连接页的自定义接口、ChatGPT、Ollama、LM Studio 和八个国内服务入口](docs/assets/plus/providers.png)
+![模型连接页的自定义接口、ChatGPT、Ollama、LM Studio 和国内服务入口](docs/assets/plus/providers.png)
 
-### 用自己的 API 地址导入模型
+### 用自己的 API 地址导入模型与配置迁移
 
-可填 API 根地址（如 `https://your-gateway.example/v1`），也可粘贴完整的 `/chat/completions` 或 `/responses` 请求地址。
-密钥只在服务要求认证时填写。
+可填 API 根地址（如 `https://your-gateway.example/v1`），也可粘贴完整的 `/chat/completions` 或 `/responses` 请求地址。密钥只在服务要求认证时填写。
 
-点击 **获取模型** 后，客户端会查询模型列表，按服务返回的信息补全名称、上下文长度、输出上限和图片能力。
-没有列表时可手填模型或接入点 ID。缺少的参数可在 **高级** 中补充。
+点击 **获取模型** 后，客户端会查询模型列表，按服务返回的信息补全名称、上下文长度、输出上限和图片能力。没有列表时可手填模型或接入点 ID。通过 **导出配置 / 导入配置** 可在多台设备间快速迁移全部模型连接。
 
 ![从兼容接口获取模型后，查看上下文和输出上限、切换图片输入并测试识图](docs/assets/plus/model-import.png)
 
-### 接口能连通，模型能看图吗？
+### 接口能连通、延迟多高、模型能看图吗？
 
-- **测试连接** 请求一次简短回复，显示往返耗时。要让模型修改文件和执行命令，还需要它支持工具调用。
-- **测试识图** 在本机生成随机色块图，检查模型能否按顺序读出颜色。模型没按格式回答也可能导致失败。
-- **图片输入** 可按模型选择 **自动**、**支持识图** 或 **仅文本**。仅文本会从请求中排除历史图片，本地记录仍保留。
-  手动开启识图需要模型和接口本身支持图片。
+- **测试连接**：请求一次简短回复，校验密钥、协议与往返耗时。
+- **测试延迟**：采样 3 次轻量请求，报告流式首字延迟（TTFT）与平均 / 最小 / 最大往返耗时。
+- **测试识图**：在本机生成随机 4 色块图，核验模型能否按顺序读出颜色，完成后可一键设为 **支持识图** 或 **仅文本**。
+- **图片输入**：可按模型选择 **自动**、**支持识图** 或 **仅文本**。仅文本会从请求中排除历史图片，本地记录仍保留。
 
-可在导入时测试，也可展开已保存的 API 连接重测。每次测试会发出一次可能计费的请求，不发送会话、项目文件或个人图片，
-不运行工具，也不会自动更改图片设置。订阅登录、云端身份签名和多服务路由沿用各自的账户检查。
+可在导入时测试，也可展开已保存的 API 连接重测。测试请求不发送会话、项目文件或个人图片，不运行工具。
 
-## 查看上下文、缓存命中率和生成速度
+## 实时用量与人民币（¥）费用统计
 
 ![输入框下方以圆环和 k 单位显示上下文 12.3k / 32.8k（37.5%）、缓存命中率 75% 和生成速度 87.5 tok/s](docs/assets/plus/usage.png)
 
-一次任务可能请求模型多次。输入框下方显示**最近一次普通模型请求**的数据。下表解释图中的示例数值。
+输入框下方显示**最近一次普通模型请求**的实时指标；完整历史账单与 Token 统计请打开 **设置 → 用量**（支持 `¥ 人民币 / $ 美元 / 双币` 切换、汇率设置、自定义模型单价与 CSV 账单导出）：
 
 | 指标 | 怎么读 |
 | --- | --- |
-| 上下文 | 圆环进度显示本次输入 12.3k（12,288）Token，占配置窗口 32.8k（32,768）的 37.5%，悬停可看精确数值。上限未知时只显示用量 |
+| 上下文 | 圆环进度显示本次输入 12.3k（12,288）Token，占配置窗口 32.8k（32,768）的 37.5%，悬停可看精确数值 |
 | 缓存命中率 | 本次输入 Token 中有 75% 命中缓存。服务未返回缓存数据时显示「—」 |
 | 生成速度 | 输出 Token 数除以模型请求总秒数。包含等待首字的时间，不含本地命令执行时间 |
+| 用量与人民币统计 | **设置 → 用量** 汇总会话数、请求次数、输入/输出/缓存/总 Token、按模型占比环与人民币估算表 |
+
+## MCP、Skills 图形化管理与多智能体协作
+
+- **MCP 服务管理（设置 → MCP 服务）**：可视化配置 Stdio / HTTP 服务、开关启停、预设模板一键填入、导入导出 Claude / Cursor `mcpServers` JSON，并支持在线检测连通性、浏览工具 Schema 与输入 JSON 参数试运行。
+- **Skills 管理（设置 → 技能管理）**：统一查看用户技能与项目技能，支持关键词搜索、启停开关、内置起始模板、YAML Frontmatter 自动同步与 Markdown 实时预览。
+- **多智能体协作（右侧面板 → 多智能体）**：基于原生 FreeHand 会话运行多个独立智能体（不改动底层 `prompt.md` 或工具集），支持并行广播对比多模型、流水线接力（开发 → 审查 / 架构 → 开发 → 测试）、跨智能体交接与结果汇总。
 
 ## 版本与源码
 
-- 已在 Windows 11 x64 使用本地模拟服务验证。预设入口的可用模型和费用取决于你的账户，未逐家使用付费账户测试。
-- 从 [Releases][releases] 下载新版并替换程序目录即可升级。数据目录、Git Bash 路径和源码构建见 [Windows 指南](desktop/WINDOWS.md)。
-  当前 Windows 版尚未适配 ACP 编辑器集成。
-- FreeHand Plus 基于 [FreeHand v0.1.5][upstream]，沿用上游的智能体循环、工作台和 Bash 工具，由社区独立维护，未经微软背书。
-  可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+- 已在 Windows 11 x64 完成离线全量自动化测试与便携版冒烟验证。预设入口的可用模型和费用取决于你的账户。
+- 在 **设置 → 关于** 或系统托盘菜单可检查更新、切换更新通道（预览版 / 稳定版）与配置关闭最小化到托盘；便携版替换解压目录即可升级，原有设置和会话保留。详见 [Windows 指南](desktop/WINDOWS.md)。
+- FreeHand Plus 基于 [FreeHand v0.1.5][upstream]，沿用上游的智能体循环与核心设计，由社区独立维护，未经微软背书。可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## English
 
-FreeHand Plus is a Windows desktop AI coding agent based on Microsoft FreeHand. Ask it to edit local files
-and run tests, then review the diff alongside the conversation. Switch to English in **设置 → 外观 → 语言**.
+FreeHand Plus is a Windows desktop AI coding agent based on Microsoft FreeHand. Ask it to edit local files and run tests, then review the diff alongside the conversation. Switch to English in **设置 → 外观 → 语言**.
 
-Use your own OpenAI-compatible API, DeepSeek, Qwen, Kimi, Ollama or LM Studio. Discover models, test image input
-and check context usage, prompt cache hits and output speed below the message box.
+- **Native PowerShell on Windows**: Works out of the box without WSL or a hard Git Bash dependency (auto-falls back to PowerShell, or switch between PowerShell and Git Bash in Settings).
+- **14 Chinese & OpenAI-compatible presets**: Auto-discover models, run connection / TTFT latency / real color-chart vision probes, and import/export connection bundles as JSON.
+- **Token & RMB (CNY) billing analytics**: View context usage, cache hit rate, generation speed, per-model token tables, customizable USD→CNY exchange rates, custom model pricing, and CSV export.
+- **Desktop System Tray & Auto-Update**: Minimize to tray on close, unseen reply indicator, tray quick actions, and Windows update checking.
+- **Visual MCP, Skills & Multi-Agent Workbench**: Manage Stdio/HTTP MCP servers (with presets, `mcpServers` JSON import/export, and live tool testing), edit/preview Skills, and orchestrate multi-agent parallel broadcast, sequential pipelines, handoffs, and synthesis.
 
-Install [Git for Windows][git], extract the [Windows x64 ZIP][zip] and run `Freehand Windows.exe`. No WSL required.
-This unsigned community preview runs commands with your account permissions, without sandboxing or per-command approval.
-Start with a disposable copy of your project and use a trusted model provider.
+Extract the [Windows x64 ZIP][zip] and run `Freehand Windows.exe`. This unsigned community build runs commands with your account permissions, without sandboxing or per-command approval. Start with a disposable copy of your project and use a trusted model provider.
 
-[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.2/FreeHand-Plus-0.1.5-plus.2-win-x64.zip
-[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.2/SHA256SUMS.txt
-[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.2
+[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.3/FreeHand-Plus-0.1.5-plus.3-win-x64.zip
+[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.3/SHA256SUMS.txt
+[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.3
 [releases]: https://github.com/sxbg321/FreeHand-Plus/releases
 [upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.5
 [git]: https://gitforwindows.org/
