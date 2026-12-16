@@ -217,3 +217,21 @@ dialog.settings .probe-result[data-tone=warn] { color: var(--amber); }
 .usage-table th { color: var(--dim); font-weight: 500; }
 .usage-table tr:last-child td { border-bottom: 0; }
 .transfer-sheet { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+
+/* Graphical MCP & Skills managers */
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 8px; }
+.preset-card { align-items: center; }
+.kv-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.kv-rows { display: flex; flex-direction: column; gap: 6px; }
+.kv-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; align-items: center; }
+.mcp-badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+.mcp-badge.http { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.card.is-disabled { opacity: 0.62; }
+.mcp-tools-box { margin: 6px 0 12px 12px; padding: 10px 12px; border-left: 2px solid var(--line); background: var(--fill); border-radius: 0 8px 8px 0; }
+.mcp-test-ok { font-size: 12px; color: var(--ok, #1a9e52); margin-bottom: 8px; font-weight: 500; }
+.mcp-test-err { font-size: 12px; color: var(--danger, #d94141); }
+.mcp-tool-item { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 6px; background: var(--bg); }
+.mcp-tool-head { display: flex; gap: 8px; cursor: pointer; font-size: 12px; align-items: baseline; }
+.mcp-tool-body { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.mcp-schema, .mcp-call-out { font-family: var(--mono); font-size: 11px; padding: 8px; border-radius: 6px; background: var(--fill); overflow: auto; max-height: 220px; margin: 0; white-space: pre-wrap; }
+.skill-preview { padding: 12px; border: 1px solid var(--line); border-radius: 8px; min-height: 180px; background: var(--bg); }

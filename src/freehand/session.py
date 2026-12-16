@@ -1031,9 +1031,11 @@ def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+def skills(cwd: Path, project: bool = True, *, include_disabled: bool = False) -> list[dict[str, str]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
+    disabled_raw = load_settings().get("disabled_skills") if not include_disabled else None
+    disabled = {str(x).lower() for x in disabled_raw} if isinstance(disabled_raw, list) else set()
     found: dict[str, dict[str, str]] = {}
     for root in skill_dirs(cwd, project):
         for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
@@ -1042,6 +1044,8 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
+            if not include_disabled and (name.lower() in disabled or f.parent.name.lower() in disabled):
+                continue
             found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
                            "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
     return list(found.values())

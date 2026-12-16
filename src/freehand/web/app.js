@@ -5448,7 +5448,7 @@ const SETTINGS_HEADS = {
 };
 // the pages the workbench draws (its panels), in the one settings window rather than in a second one of their own
 const WORKBENCH_TABS = { context: "compaction", appearance: "appearance", shortcuts: "shortcuts",
-  usage: "usage", workspaces: "workspaces", trash: "trash" };
+  mcp: "mcp", usage: "usage", workspaces: "workspaces", trash: "trash" };
 
 // an option with a glyph shows only the glyph; its words stay in the button, for a screen reader and a tooltip
 function seg(options, current, change) {

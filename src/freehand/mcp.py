@@ -54,10 +54,15 @@ def expand(value: Any) -> str:
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), str(value))
 
 
-def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def servers(settings: dict[str, Any], *, include_disabled: bool = False) -> dict[str, dict[str, Any]]:
     found = settings.get("mcp_servers")
-    return {str(k): v for k, v in found.items() if isinstance(v, dict) and (v.get("command") or v.get("url"))} \
-        if isinstance(found, dict) else {}
+    if not isinstance(found, dict):
+        return {}
+    return {
+        str(k): v for k, v in found.items()
+        if isinstance(v, dict) and (v.get("command") or v.get("url"))
+        and (include_disabled or not v.get("disabled"))
+    }
 
 
 def describe(spec: dict[str, Any]) -> str:

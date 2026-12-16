@@ -3,7 +3,7 @@
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
-    ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
+    ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"], ["mcp", "MCP servers", "MCP 服务"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const preferredLanguage = desktop?.platform === "win32" ? "zh" : "en";
@@ -27,7 +27,7 @@
   const commitDrafts = new Map();
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
-  const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
+  const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash", mcp: "mcp",
     skills: "skills", appearance: "appearance", health: "about", compaction: "context", shortcuts: "shortcuts" };
   const button = (text, run, cls = "") => {
     const node = el("button", "btn " + cls, text);
@@ -3066,22 +3066,311 @@
       if (profile && !profile.id && profile.preset === "custom") body.querySelector("details").open = true;
       void refreshLimits();
     },
-    async skills(body) {
-      const data = await request("skills");
+    async mcp(body) {
+      let data = await request("mcp");
       if (!active(body)) return;
-      // a skill's own words for what it is for, from the description line of its front matter
+      let editing = null, mode = null; // mode: "editor" | "presets" | "import" | null
+      const testCache = new Map();
+
+      const kvEditor = (initial = {}, keyPlaceholder = "KEY", valPlaceholder = "VALUE") => {
+        const wrap = el("div", "kv-editor");
+        const rowsBox = el("div", "kv-rows");
+        const addRow = (k = "", v = "") => {
+          const r = el("div", "kv-row");
+          const ki = textBox(k, "text", keyPlaceholder), vi = textBox(v, "text", valPlaceholder);
+          const del = button("×", () => r.remove(), "quiet-btn");
+          del.title = tr("Remove", "移除");
+          r.append(ki, vi, del);
+          rowsBox.append(r);
+        };
+        const entries = Object.entries(initial || {});
+        if (entries.length) entries.forEach(([k, v]) => addRow(k, v));
+        const addBtn = button(tr("+ Add entry", "+ 添加项"), () => addRow(), "quiet-btn");
+        wrap.append(rowsBox, addBtn);
+        return {
+          wrap,
+          read: () => {
+            const out = {};
+            for (const r of rowsBox.querySelectorAll(".kv-row")) {
+              const [ki, vi] = r.querySelectorAll("input");
+              if (ki.value.trim()) out[ki.value.trim()] = vi.value;
+            }
+            return out;
+          },
+        };
+      };
+
+      const renderToolInspector = (server, host) => {
+        const cached = testCache.get(server.name);
+        host.replaceChildren();
+        if (!cached) return;
+        const box = el("div", "mcp-tools-box");
+        if (cached.error) {
+          box.append(el("div", "mcp-test-err", cached.error));
+          host.append(box);
+          return;
+        }
+        box.append(el("div", "mcp-test-ok",
+          tr(`Connected · ${cached.tools.length} tool(s) · ${cached.latency_ms} ms`,
+            `连接正常 · ${cached.tools.length} 个工具 · 耗时 ${cached.latency_ms} ms`)));
+        if (!cached.tools.length) {
+          box.append(el("div", "lede", tr("This server offers no tools.", "该服务未暴露任何工具。")));
+          host.append(box);
+          return;
+        }
+        for (const tool of cached.tools) {
+          const item = el("details", "mcp-tool-item");
+          const sum = el("summary", "mcp-tool-head");
+          sum.append(el("b", "raw", tool.name), el("span", "", tool.description || ""));
+          const inner = el("div", "mcp-tool-body");
+          const schema = tool.inputSchema && Object.keys(tool.inputSchema).length
+            ? JSON.stringify(tool.inputSchema, null, 2) : "{}";
+          const pre = el("pre", "mcp-schema", schema);
+          const argsBox = field(tr("Test arguments (JSON)", "试运行参数（JSON）"), "{}", "textarea");
+          argsBox.input.rows = 3;
+          const outPre = el("pre", "mcp-call-out");
+          outPre.hidden = true;
+          const runBtn = button(tr("Run tool", "试运行工具"), async () => {
+            let parsedArgs = {};
+            if (argsBox.input.value.trim()) parsedArgs = JSON.parse(argsBox.input.value);
+            outPre.hidden = false;
+            outPre.textContent = tr("Running…", "正在调用…");
+            try {
+              const res = await post("mcp-test", { name: server.name, tool: tool.name, arguments: parsedArgs });
+              outPre.textContent = `[${res.latency_ms} ms${res.is_error ? " · error" : ""}]\n${res.output || "(empty)"}`;
+            } catch (err) {
+              outPre.textContent = err.message;
+            }
+          });
+          inner.append(el("div", "usage-bar-label", tr("Input schema", "参数 Schema")), pre, argsBox.wrap,
+            actions("", runBtn), outPre);
+          item.append(sum, inner);
+          box.append(item);
+        }
+        host.append(box);
+      };
+
+      const draw = () => {
+        const nodes = [];
+        const addBtn = button(tr("Add server", "添加服务"), () => {
+          editing = { name: "", kind: "stdio", enabled: true, command: "", args: [], env: {}, cwd: "", url: "", headers: {} };
+          mode = "editor"; draw();
+        }, "ink");
+        const presetsBtn = button(tr("Presets", "预设模板"), () => {
+          mode = mode === "presets" ? null : "presets"; draw();
+        });
+        const importBtn = button(tr("Import JSON", "导入 JSON"), () => {
+          mode = mode === "import" ? null : "import"; draw();
+        });
+        const exportBtn = button(tr("Export JSON", "导出 JSON"), async () => {
+          const bundle = await post("mcp", { operation: "export" });
+          const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = "freehand-mcp-servers.json"; a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          toast(tr("MCP configuration exported", "MCP 配置已导出"));
+        });
+        nodes.push(heading(tr("MCP servers", "MCP 服务"), exportBtn, importBtn, presetsBtn, addBtn));
+
+        if (mode === "presets") {
+          const grid = el("div", "preset-grid");
+          for (const preset of data.presets || []) {
+            const c = el("div", "card preset-card");
+            const w = el("div", "what");
+            w.append(el("b", "", tr(preset.label, preset.label_zh)),
+              el("span", "", tr(preset.description, preset.description_zh)));
+            const use = button(tr("Use preset", "使用模板"), () => {
+              editing = {
+                name: preset.name, kind: preset.kind, enabled: true,
+                command: preset.command || "", args: [...(preset.args || [])],
+                env: { ...(preset.env || {}) }, cwd: "", url: preset.url || "", headers: {},
+              };
+              mode = "editor"; draw();
+            });
+            c.append(w, use);
+            grid.append(c);
+          }
+          const sheet = el("div", "settings-block transfer-sheet");
+          sheet.append(heading(tr("MCP server templates", "常用 MCP 服务预设"),
+            button(tr("Close", "关闭"), () => { mode = null; draw(); }, "quiet-btn")), grid);
+          nodes.push(sheet);
+        } else if (mode === "import") {
+          let conflict = "overwrite";
+          const sheet = el("div", "settings-block transfer-sheet");
+          const area = field(tr("mcpServers JSON", "mcpServers JSON 配置"), "", "textarea");
+          area.input.rows = 8;
+          area.input.placeholder = '{\n  "mcpServers": {\n    "fetch": { "command": "uvx", "args": ["mcp-server-fetch"] }\n  }\n}';
+          const conflictSel = select([
+            ["overwrite", tr("Overwrite existing", "覆盖同名服务")],
+            ["skip", tr("Skip existing", "跳过同名服务")],
+          ], conflict, (v) => { conflict = v; });
+          const doImport = button(tr("Import", "开始导入"), async () => {
+            const parsed = JSON.parse(area.input.value);
+            const r = await post("mcp", { operation: "import", bundle: parsed, conflict });
+            data = await request("mcp");
+            mode = null; draw();
+            toast(tr(`Imported ${r.imported}, updated ${r.updated}, skipped ${r.skipped}`,
+              `导入完成：新增 ${r.imported} 个，更新 ${r.updated} 个，跳过 ${r.skipped} 个`));
+          }, "ink");
+          sheet.append(el("h3", "", tr("Import MCP JSON (Claude / Cursor compatible)", "导入 MCP JSON（兼容 Claude / Cursor 格式）")),
+            area.wrap, card(tr("Conflict handling", "同名服务处理"), "", conflictSel),
+            actions("", button(tr("Cancel", "取消"), () => { mode = null; draw(); }, "quiet-btn"), doImport));
+          nodes.push(sheet);
+        } else if (mode === "editor" && editing) {
+          const isNew = !editing._existing;
+          let kind = editing.kind || "stdio", enabled = editing.enabled !== false;
+          const sheet = el("div", "settings-block transfer-sheet");
+          const nameBox = textBox(editing.name || "", "text", "filesystem");
+          const kindSeg = seg([["stdio", tr("Local command (Stdio)", "本地命令 (Stdio)")],
+            ["http", tr("Remote HTTP/SSE", "远程服务 (HTTP/SSE)")]], kind, (v) => {
+            kind = v;
+            editing = { ...editing, kind: v, name: nameBox.value };
+            draw();
+          });
+          const cmdBox = textBox(editing.command || "", "text", "npx / uvx / python");
+          const argsBox = textBox((editing.args || []).join(" "), "text", "-y @modelcontextprotocol/server-filesystem .");
+          const cwdBox = textBox(editing.cwd || "", "text", tr("Optional working directory", "可选工作目录"));
+          const urlBox = textBox(editing.url || "", "url", "https://example.com/mcp");
+          const envEd = kvEditor(editing.env || {}, "ENV_NAME", "${TOKEN}");
+          const hdrEd = kvEditor(editing.headers || {}, "Authorization", "Bearer ${TOKEN}");
+          const saveBtn = button(tr("Save server", "保存服务"), async () => {
+            const rawArgs = argsBox.value.trim();
+            const parsedArgs = rawArgs ? (rawArgs.match(/"[^"]*"|'[^']*'|\S+/g) || [])
+              .map((s) => s.replace(/^(['"])(.*)\1$/, "$2")) : [];
+            const payload = {
+              operation: "save",
+              name: nameBox.value.trim(),
+              previous_name: editing._existing || null,
+              kind, enabled,
+              ...(kind === "http"
+                ? { url: urlBox.value.trim(), headers: hdrEd.read() }
+                : { command: cmdBox.value.trim(), args: parsedArgs, env: envEd.read(), cwd: cwdBox.value.trim() || null }),
+            };
+            await post("mcp", payload);
+            data = await request("mcp");
+            mode = null; editing = null; draw();
+            toast(tr("MCP server saved", "MCP 服务已保存"));
+          }, "ink");
+          sheet.append(
+            el("h3", "", isNew ? tr("Add MCP server", "添加 MCP 服务") : tr(`Edit ${editing.name}`, `编辑 ${editing.name}`)),
+            card(tr("Name", "名称"), tr("How the model refers to it.", "模型调用该服务时使用的名称。"), nameBox),
+            card(tr("Transport", "传输类型"), "", kindSeg),
+            ...(kind === "http"
+              ? [card(tr("Server URL", "服务地址"), "HTTP / Streamable HTTP", urlBox),
+                card(tr("HTTP Headers", "HTTP 请求头"), tr("Supports ${ENV_VAR} placeholders.", "支持 ${环境变量} 占位符。"), hdrEd.wrap)]
+              : [card(tr("Command", "启动命令"), "npx, uvx, node, python…", cmdBox),
+                card(tr("Arguments", "命令参数"), tr("Space-separated arguments.", "空格分隔的参数列表。"), argsBox),
+                card(tr("Working directory", "工作目录"), tr("Optional", "可选"), cwdBox),
+                card(tr("Environment variables", "环境变量"), tr("Supports ${ENV_VAR} placeholders.", "支持 ${环境变量} 占位符。"), envEd.wrap)]),
+            card(tr("Enabled", "启用此服务"), tr("Disabled servers are kept here but hidden from sessions.", "停用后保留配置，新会话不再加载。"),
+              toggle(enabled, (on) => { enabled = on; }, tr("Enabled", "启用此服务"))),
+            actions("", button(tr("Cancel", "取消"), () => { mode = null; editing = null; draw(); }, "quiet-btn"), saveBtn),
+          );
+          nodes.push(sheet);
+        }
+
+        if (!data.items.length) {
+          nodes.push(el("div", "card empty", tr("No MCP servers yet. Add one or pick a preset template.",
+            "还没有配置 MCP 服务。可点击“预设模板”快速添加，或导入 JSON。")));
+        } else {
+          for (const srv of data.items) {
+            const box = el("div", "mcp-server-wrap");
+            const inspector = el("div", "mcp-inspector");
+            const badge = el("span", `mcp-badge ${srv.kind}`, srv.kind === "http" ? "HTTP" : "Stdio");
+            const checkBtn = button(tr("Test & tools", "测试 / 工具"), async () => {
+              checkBtn.disabled = true;
+              try {
+                const res = await post("mcp-test", { name: srv.name });
+                testCache.set(srv.name, res);
+              } catch (err) {
+                testCache.set(srv.name, { error: err.message });
+              } finally {
+                checkBtn.disabled = false;
+                renderToolInspector(srv, inspector);
+              }
+            });
+            const editBtn = button(tr("Edit", "编辑"), () => {
+              editing = { ...srv, _existing: srv.name };
+              mode = "editor"; draw();
+            });
+            const removeBtn = button(tr("Remove", "删除"), async () => {
+              if (!await danger(tr("Remove MCP server?", "移除 MCP 服务？"), srv.name, tr("Remove", "移除"))) return;
+              await post("mcp", { operation: "remove", name: srv.name, confirm: true });
+              testCache.delete(srv.name);
+              data = await request("mcp");
+              draw();
+              toast(tr("MCP server removed", "MCP 服务已移除"));
+            }, "danger");
+            const sw = toggle(srv.enabled, async (on) => {
+              await post("mcp", { operation: "toggle", name: srv.name, enabled: on });
+              data = await request("mcp");
+              draw();
+              toast(on ? tr(`${srv.name} enabled`, `已启用 ${srv.name}`) : tr(`${srv.name} disabled`, `已停用 ${srv.name}`));
+            }, srv.name);
+            const row = card(srv.name, srv.target, badge, sw, checkBtn, editBtn, removeBtn);
+            if (!srv.enabled) row.classList.add("is-disabled");
+            renderToolInspector(srv, inspector);
+            box.append(row, inspector);
+            nodes.push(box);
+          }
+        }
+        body.replaceChildren(...nodes);
+      };
+      draw();
+    },
+    async skills(body, sid) {
+      let data = await request("skills", sid ? { session: sid } : {});
+      if (!active(body)) return;
+      let query = "", scope = "all", previewMode = false, showTemplates = false, editing = false;
       const about = (words) => ((words || "").match(/^description:\s*["']?(.+?)["']?\s*$/m) || [])[1] || "";
-      const name = textBox("", "text", "release-notes"), content = field("SKILL.md", "", "textarea");
+      const name = textBox("", "text", "release-notes");
+      const desc = textBox("", "text", tr("Short description of when to use this skill", "简述适用场景，便于模型自动匹配"));
+      const content = field("SKILL.md", "", "textarea");
       name.setAttribute("aria-label", tr("Skill name", "技能名称"));
+      desc.setAttribute("aria-label", tr("Description", "技能描述"));
       content.input.rows = 14;
       content.input.placeholder = "---\nname: release-notes\ndescription: Write release notes from the git log\n---\n";
-      let editing = false;
-      const sheet = el("div", "settings-block skill-editor");
+      const previewPane = el("div", "skill-preview md");
+      previewPane.hidden = true;
+      const syncFrontmatter = () => {
+        const n = name.value.trim(), d = desc.value.trim();
+        let text = content.input.value;
+        if (/^---\r?\n[\s\S]*?\r?\n---/.test(text)) {
+          text = text.replace(/^(---\r?\n)([\s\S]*?)(\r?\n---)/, (_, a, mid, b) => {
+            let out = mid;
+            if (n) out = /^name:/m.test(out) ? out.replace(/^name:.*$/m, `name: ${n}`) : `name: ${n}\n${out}`;
+            if (d) out = /^description:/m.test(out) ? out.replace(/^description:.*$/m, `description: ${d}`) : `${out}\ndescription: ${d}`;
+            return a + out.trim() + b;
+          });
+          content.input.value = text;
+        } else if (n || d) {
+          content.input.value = `---\nname: ${n || "my-skill"}\ndescription: ${d}\n---\n\n${text}`;
+        }
+      };
+      desc.addEventListener("change", syncFrontmatter);
+      const sheet = el("div", "settings-block skill-editor transfer-sheet");
       sheet.hidden = true;
-      const edit = (skill) => {
-        name.value = skill ? skill.name : ""; content.input.value = skill ? skill.text : ""; editing = Boolean(skill);
+      const updatePreview = () => {
+        previewPane.hidden = !previewMode;
+        content.wrap.hidden = previewMode;
+        if (previewMode) {
+          const bodyMd = content.input.value.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+          previewPane.innerHTML = typeof renderMarkdown === "function" ? renderMarkdown(bodyMd) : "";
+          if (!previewPane.innerHTML) previewPane.textContent = bodyMd;
+        }
+      };
+      const edit = (skill, asCopy = false) => {
+        name.value = skill ? (asCopy ? `${skill.name}-copy` : skill.name) : "";
+        content.input.value = skill ? skill.text : "";
+        desc.value = skill ? (skill.description || about(skill.text)) : "";
+        editing = Boolean(skill && !asCopy);
+        previewMode = false;
+        showTemplates = false;
         sheet.hidden = false;
-        (skill ? content.input : name).focus();
+        updatePreview();
+        drawList();
+        (skill && !asCopy ? content.input : name).focus();
       };
       const upload = el("input"); upload.type = "file"; upload.accept = ".md,text/markdown"; upload.hidden = true;
       upload.setAttribute("aria-label", "Import SKILL.md");
@@ -3092,30 +3381,105 @@
         content.input.value = await file.text();
         name.value = (about(content.input.value) && (content.input.value.match(/^name:\s*(.+)$/m) || [])[1]?.trim())
           || file.name.replace(/\.md$/i, "").replace(/^SKILL$/i, "");
+        desc.value = about(content.input.value);
         upload.value = "";
       }));
-      const rows = data.items.map((skill) => card(skill.name, about(skill.text) || short(skill.path),
-        button(tr("Edit", "编辑"), () => edit(skill)),
-        button(tr("Remove…", "移除…"), async () => {
-          if (await danger("Remove skill?", skill.name, "Remove")) {
-            await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
-          }
-        }, "danger")));
+      const modeSwitch = seg([["source", tr("Source", "源码")], ["preview", tr("Preview", "预览")]], "source", (v) => {
+        previewMode = v === "preview"; updatePreview();
+      });
       const nameRow = card(tr("Name", "名称"), tr("Letters, digits and dashes", "字母、数字和连字符"), name);
-      sheet.append(el("h3", "", tr("Write a skill", "编写技能")), nameRow, content.wrap,
+      const descRow = card(tr("Description", "描述"), tr("Synced to YAML frontmatter.", "自动同步至 YAML 头部描述。"), desc);
+      sheet.append(heading(tr("Write a skill", "编写技能"), modeSwitch), nameRow, descRow, content.wrap, previewPane,
         actions(tr("Review a skill before you save it: conversations follow it.", "保存前请检查：会话会照做。"),
           button(tr("Cancel", "取消"), () => { sheet.hidden = true; }, "quiet-btn"),
           button(tr("Save skill", "保存技能"), async () => {
-            const exists = data.items.some((s) => s.name === name.value.trim());
+            const targetName = name.value.trim();
+            const exists = data.items.some((s) => s.scope === "user" && s.name === targetName);
             if (exists && !editing && !await danger("Replace skill?", "New conversations can discover these "
               + "instructions.", "Replace")) return;
-            await post("skill", { name: name.value.trim(), text: content.input.value, replace: editing || exists });
-            await open("skills"); toast("Skill saved");
+            await post("skill", { name: targetName, text: content.input.value, replace: editing || exists });
+            data = await request("skills", sid ? { session: sid } : {});
+            sheet.hidden = true; drawList(); toast("Skill saved");
           }, "ink")));
-      body.replaceChildren(heading(tr("Your skills", "你的技能"),
-        button(tr("Import…", "导入…"), () => upload.click()), button(tr("New skill", "新建技能"), () => edit(null))),
-      ...rows, ...(rows.length ? [] : [el("div", "card empty", tr("No skills yet. Write one, or import a SKILL.md.",
-        "还没有技能。新建一个，或导入 SKILL.md。"))]), upload, sheet);
+
+      const searchBox = textBox("", "search", tr("Filter skills…", "搜索技能名称或描述…"));
+      const scopeSel = select([["all", tr("All skills", "全部技能")], ["user", tr("User skills", "用户技能")],
+        ["project", tr("Project skills", "项目技能")]], scope, (v) => { scope = v; drawList(); });
+      searchBox.addEventListener("input", () => { query = searchBox.value.trim().toLowerCase(); drawList(); });
+      const filterBar = el("div", "usage-billing-bar");
+      filterBar.append(searchBox, scopeSel);
+      const templatesHost = el("div");
+      const listHost = el("div");
+
+      const drawList = () => {
+        templatesHost.replaceChildren();
+        if (showTemplates) {
+          const grid = el("div", "preset-grid");
+          for (const tpl of data.templates || []) {
+            const c = el("div", "card preset-card");
+            const w = el("div", "what");
+            w.append(el("b", "", tr(tpl.label, tpl.label_zh)), el("span", "", tr(tpl.description, tpl.description_zh)));
+            c.append(w, button(tr("Use template", "套用模板"), () => edit({ name: tpl.name, description: tpl.description, text: tpl.text }, false)));
+            grid.append(c);
+          }
+          const box = el("div", "settings-block transfer-sheet");
+          box.append(heading(tr("Skill templates", "技能起始模板"),
+            button(tr("Close", "关闭"), () => { showTemplates = false; drawList(); }, "quiet-btn")), grid);
+          templatesHost.append(box);
+        }
+        const filtered = data.items.filter((s) => {
+          if (scope !== "all" && s.scope !== scope) return false;
+          if (query && !(`${s.name} ${s.description || ""}`.toLowerCase().includes(query))) return false;
+          return true;
+        });
+        const rows = filtered.map((skill) => {
+          const badge = el("span", `mcp-badge ${skill.scope === "project" ? "http" : "stdio"}`,
+            skill.scope === "project" ? tr("Project", "项目") : tr("User", "用户"));
+          const sw = toggle(skill.enabled !== false, async (on) => {
+            await post("skill", { operation: "toggle", name: skill.name, enabled: on });
+            data = await request("skills", sid ? { session: sid } : {});
+            drawList();
+            toast(on ? tr(`${skill.name} enabled`, `已启用技能 ${skill.name}`)
+              : tr(`${skill.name} disabled`, `已停用技能 ${skill.name}`));
+          }, skill.name);
+          const exportBtn = button(tr("Export", "导出"), () => {
+            const blob = new Blob([skill.text], { type: "text/markdown;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = `${skill.name}-SKILL.md`; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          });
+          const controls = [badge, sw];
+          if (skill.editable !== false) {
+            controls.push(button(tr("Edit", "编辑"), () => edit(skill, false)));
+            controls.push(exportBtn);
+            controls.push(button(tr("Remove…", "移除…"), async () => {
+              if (await danger("Remove skill?", skill.name, "Remove")) {
+                await post("skill", { name: skill.name, remove: true, confirm: true });
+                data = await request("skills", sid ? { session: sid } : {});
+                drawList();
+              }
+            }, "danger"));
+          } else {
+            controls.push(button(tr("Copy to user", "复制到用户技能"), () => edit(skill, true)));
+            controls.push(exportBtn);
+          }
+          const r = card(skill.name, skill.description || about(skill.text) || short(skill.path), ...controls);
+          if (skill.enabled === false) r.classList.add("is-disabled");
+          return r;
+        });
+        listHost.replaceChildren(...(rows.length ? rows : [el("div", "card empty",
+          tr("No skills match. Write one, pick a template, or import a SKILL.md.",
+            "暂无匹配的技能。可以新建、套用模板或导入 SKILL.md。"))]));
+      };
+      drawList();
+      body.replaceChildren(
+        heading(tr("Your skills", "技能管理"),
+          button(tr("Templates", "模板库"), () => { showTemplates = !showTemplates; drawList(); }),
+          button(tr("Import…", "导入…"), () => upload.click()),
+          button(tr("New skill", "新建技能"), () => edit(null), "ink")),
+        filterBar, templatesHost, listHost, upload, sheet,
+      );
     },
     async appearance(body) {
       body.replaceChildren();

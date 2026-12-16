@@ -432,14 +432,26 @@ class Workbench:
                     "defaults": {"models": session.DEFAULT_MODELS,
                                  "reasoning_effort": session.DEFAULT_CONFIG["reasoning_effort"]},
                     "providers": ["openai-responses", "openai-chat", "anthropic", "copilot"]}
+        if action == "mcp":
+            from freehand import mcp_skills
+            return mcp_skills.list_mcp()
         if action == "skills":
-            root = auth.home() / "skills"
-            rows = []
-            for path in sorted(root.glob("*/SKILL.md")):
-                if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 1_000_000:
-                    continue
-                rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
-            return {"items": rows}
+            from freehand import mcp_skills
+            cwd = None
+            include_project = False
+            if data.get("session"):
+                try:
+                    _, cwd = self.context(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            elif data.get("folder"):
+                try:
+                    _, cwd, _ = self.place(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            return mcp_skills.list_skills(cwd, include_project=include_project)
         if action in ("git-summary", "scripts"):
             _, cwd, project = self.place(data)
             if action == "scripts":
@@ -516,7 +528,7 @@ class Workbench:
 
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
-                      "connection-discover", "connection-probe", "limits-install"):
+                      "connection-discover", "connection-probe", "limits-install", "mcp-test"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -597,29 +609,15 @@ class Workbench:
                 session.sync_connection(settings)
                 session.write_settings(settings)
             return {"ok": True}
+        if action == "mcp":
+            from freehand import mcp_skills
+            return mcp_skills.mutate_mcp(data)
+        if action == "mcp-test":
+            from freehand import mcp_skills
+            return mcp_skills.test_mcp(data)
         if action == "skill":
-            name = data.get("name", "")
-            require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", name),
-                    "Use letters, numbers, dots, underscores or dashes for the skill name.")
-            root = auth.home() / "skills"
-            path = inside(root, name, exists=False)
-            require(path.parent == root.resolve() and not path.is_symlink(), "Invalid skill folder.")
-            target = path / "SKILL.md"
-            require(not target.is_symlink(), "A linked skill cannot be edited here.")
-            if data.get("remove"):
-                require(data.get("confirm") is True, "Confirm removal.")
-                target.unlink()
-            else:
-                text = data.get("text")
-                require(isinstance(text, str) and 0 < len(text.encode()) <= 1_000_000,
-                  "Skill text is empty or too large.")
-                require(not target.exists() or data.get("replace") is True,
-                  "This skill exists. Confirm replacement.", 409)
-                path.mkdir(parents=True, exist_ok=True)
-                temp = path / ".SKILL.md.tmp"
-                temp.write_text(text, encoding="utf-8")
-                os.replace(temp, target)
-            return {"ok": True}
+            from freehand import mcp_skills
+            return mcp_skills.mutate_skill(data)
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
             path = session.settings_path()
