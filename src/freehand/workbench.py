@@ -306,6 +306,14 @@ class Workbench:
         self.started = time.time()
         self.terminals: dict[str, Terminal] = {}
         self.lock = threading.RLock()
+        self._multi_agent: Any = None
+
+    @property
+    def multi_agent(self) -> Any:
+        if self._multi_agent is None:
+            from freehand.multi_agent import Coordinator
+            self._multi_agent = Coordinator(self.hub)
+        return self._multi_agent
 
     def context(self, data: dict) -> tuple[Any, Path]:
         sid = data.get("session")
@@ -432,6 +440,19 @@ class Workbench:
                     "defaults": {"models": session.DEFAULT_MODELS,
                                  "reasoning_effort": session.DEFAULT_CONFIG["reasoning_effort"]},
                     "providers": ["openai-responses", "openai-chat", "anthropic", "copilot"]}
+        if action == "teams":
+            cwd = None
+            if data.get("session"):
+                try:
+                    _, cwd = self.context(data)
+                except WorkbenchError:
+                    cwd = None
+            elif data.get("folder"):
+                try:
+                    _, cwd, _ = self.place(data)
+                except WorkbenchError:
+                    cwd = None
+            return self.multi_agent.overview(cwd)
         if action == "mcp":
             from freehand import mcp_skills
             return mcp_skills.list_mcp()
@@ -528,7 +549,8 @@ class Workbench:
 
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
-                      "connection-discover", "connection-probe", "limits-install", "mcp-test"):
+                      "connection-discover", "connection-probe", "limits-install", "mcp-test",
+                      "team", "team-run", "team-stop", "team-handoff"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -609,6 +631,25 @@ class Workbench:
                 session.sync_connection(settings)
                 session.write_settings(settings)
             return {"ok": True}
+        if action == "team":
+            cwd = None
+            if data.get("session"):
+                try:
+                    _, cwd = self.context(data)
+                except WorkbenchError:
+                    cwd = None
+            elif data.get("folder"):
+                try:
+                    _, cwd, _ = self.place(data)
+                except WorkbenchError:
+                    cwd = None
+            return self.multi_agent.mutate_team(data, default_cwd=cwd)
+        if action == "team-run":
+            return self.multi_agent.start_run(data)
+        if action == "team-stop":
+            return self.multi_agent.stop_run(str(data.get("id") or ""))
+        if action == "team-handoff":
+            return self.multi_agent.handoff(data)
         if action == "mcp":
             from freehand import mcp_skills
             return mcp_skills.mutate_mcp(data)

@@ -86,6 +86,7 @@
       overviewRow(tr("Files", "文件"), () => openPanel("files"), "file"),
       ...(view.session ? [overviewRow(tr("Changes", "改动"), () => openPanel("changes"), "pencil", "",
         "overview-changes")] : []),
+      overviewRow(tr("Multi-Agent", "多智能体协作"), () => openPanel("agents"), "activity"),
       overviewRow(tr(dock.hidden ? "Terminal" : "Hide terminal", dock.hidden ? "终端" : "隐藏终端"),
         () => terminal.toggle(), "terminal", `${MOD}J`, "overview-terminal"),
       ...(view.session ? ["-", editorRow()] : []),
@@ -436,7 +437,7 @@
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"]];
+    ["preview", "Preview", "预览"], ["agents", "Agents", "多智能体"]];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
