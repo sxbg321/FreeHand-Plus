@@ -2780,7 +2780,35 @@ function drawUsageMeter() {
   if (meter.hidden) { meter.replaceChildren(); return; }
   const zh = document.documentElement.lang === "zh-CN";
   const fmt = (n) => n.toLocaleString(zh ? "zh-CN" : "en-US", { maximumFractionDigits: 1 });
+  const kTokens = (n) => {
+    if (n < 1000) return String(Math.round(n));
+    const k = n / 1000;
+    return (k >= 99.95 ? Math.round(k) : Math.round(k * 10) / 10) + "k";
+  };
   const pct = (n) => n > 0 && n < .0005 ? "<0.1%" : fmt(n * 100) + "%";
+  const ring = (ratio) => {
+    const ns = "http://www.w3.org/2000/svg", r = 6.5, c = 2 * Math.PI * r;
+    const clamped = Math.max(0, Math.min(1, ratio));
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 18 18");
+    svg.setAttribute("class", "meter-ring" + (ratio >= .95 ? " high" : ratio >= .8 ? " warn" : ""));
+    svg.setAttribute("aria-hidden", "true");
+    svg.dataset.pct = String(Math.round(clamped * 100));
+    const circle = (cls) => {
+      const node = document.createElementNS(ns, "circle");
+      node.setAttribute("cx", "9");
+      node.setAttribute("cy", "9");
+      node.setAttribute("r", String(r));
+      node.setAttribute("class", cls);
+      return node;
+    };
+    const fill = circle("meter-ring-fill");
+    fill.setAttribute("transform", "rotate(-90 9 9)");
+    fill.setAttribute("stroke-dasharray", c.toFixed(2));
+    fill.setAttribute("stroke-dashoffset", (c * (1 - clamped)).toFixed(2));
+    svg.append(circle("meter-ring-track"), fill);
+    return svg;
+  };
   const used = st.context_tokens, max = st.context_window;
   const metric = (title, number, explanation) => {
     const node = el("span", "meter-item");
@@ -2788,16 +2816,11 @@ function drawUsageMeter() {
     node.title = explanation;
     return node;
   };
-  const amount = used ? fmt(used) + (max ? " / " + fmt(max) + " · " + pct(used / max) : "") : "—";
-  const context = metric(zh ? "上下文" : "Context", amount,
-    zh ? "最近一次请求的输入 Token 数 / 上下文上限" : "Last request input tokens / context window");
-  const track = el("span", "meter-track"), bar = el("i");
-  if (max && used) {
-    bar.style.width = Math.min(100, 100 * used / max) + "%";
-    if (used / max >= .8) bar.style.background = used / max >= .95 ? "var(--red)" : "var(--amber)";
-    track.append(bar);
-    context.prepend(track);
-  }
+  const amount = used ? kTokens(used) + (max ? " / " + kTokens(max) + " · " + pct(used / max) : "") : "—";
+  const contextTip = (zh ? "最近一次请求的输入 Token 数 / 上下文上限" : "Last request input tokens / context window")
+    + (used ? " · " + fmt(used) + (max ? " / " + fmt(max) : "") : "");
+  const context = metric(zh ? "上下文" : "Context", amount, contextTip);
+  if (max && used) context.prepend(ring(used / max));
   const cached = last?.cached, known = used > 0 && cached != null;
   const cache = metric(zh ? "缓存命中率" : "Cache hit", known ? pct(cached / used) : "—",
     known ? (zh ? "最近一次请求命中的输入 Token" : "Last request cached tokens") + "  " + fmt(cached) + " / " + fmt(used)
@@ -2818,7 +2841,9 @@ function hint() {
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
+  const text = el("span", "", left);
+  text.title = left;
+  $("hint").replaceChildren(text);
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------

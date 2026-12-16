@@ -633,14 +633,23 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #model-meter[hidden] { display: none; }
 .meter-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .meter-item b { color: var(--soft); font-weight: 550; }
-.meter-track { width: 36px; height: 5px; border-radius: 6px; background: var(--fill-strong); overflow: hidden; }
-.meter-track i { display: block; min-width: 2px; height: 100%; background: var(--violet); border-radius: inherit; }
+.meter-ring { flex: none; width: 16px; height: 16px; overflow: visible; }
+.meter-ring circle { fill: none; stroke-width: 2.2; }
+.meter-ring .meter-ring-track { stroke: var(--fill-strong); }
+.meter-ring .meter-ring-fill { stroke: var(--violet); stroke-linecap: round;
+  transition: stroke-dashoffset .25s ease, stroke .2s ease; }
+.meter-ring.warn .meter-ring-fill { stroke: var(--amber); }
+.meter-ring.high .meter-ring-fill { stroke: var(--red); }
 @media (max-width: 600px) {
   #model-meter { font-size: 11px; column-gap: 12px; }
-  .meter-track { display: none; }
+  .meter-ring { width: 14px; height: 14px; }
 }
-#hint { display: flex; justify-content: space-between; gap: 12px; font-size: 11.5px; color: var(--faint);
-        padding: 6px 6px 0; min-height: 24px; }
+#hint { flex: 1 1 0; min-width: 0; align-self: center; display: flex; align-items: center; padding: 0 4px;
+        font-size: 11.5px; color: var(--faint); line-height: 1.4; overflow: hidden; user-select: none; }
+#hint span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 360px) {
+  #hint span { display: none; }
+}
 
 .menu { position: absolute; left: 24px; right: 24px; bottom: 100%; margin-bottom: 6px; background: var(--raised);
         border: 1px solid var(--hair); border-radius: 12px; box-shadow: var(--shadow); padding: 5px; z-index: 5;
@@ -823,7 +832,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
           transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center;
           width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0;
           background: transparent; color: var(--ink); overflow: visible; z-index: 50; pointer-events: none; }
-body:has(#model-meter:not([hidden])) #toasts { bottom: max(80px, env(safe-area-inset-bottom)); }
+body:has(#model-meter:not([hidden])) #toasts { bottom: max(56px, env(safe-area-inset-bottom)); }
 #toasts[popover]:not(:popover-open) { display: none; }
 #toasts::backdrop { background: transparent; pointer-events: none; }
 /* a notice at the foot: a dark, quiet capsule over either theme, the way system HUDs read */

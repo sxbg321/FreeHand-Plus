@@ -120,12 +120,29 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
 
 def test_last_call_meter_is_responsive_and_distinguishes_unknown_cache(client, chrome_page):
     start(chrome_page, client, wb.create(client))
-    chrome_page.set_viewport(390, 800)
+    chrome_page.set_viewport(1100, 800)
     chrome_page.eval("""Object.assign(view.state, {model_calls: 1, context_tokens: 12288, context_window: 32768,
-        last_usage: {cached: 9216, output: 48, latency: 2}}); drawUsageMeter()""")
+        last_usage: {cached: 9216, output: 48, latency: 2}}); hint()""")
     meter = "document.getElementById('model-meter')"
     assert chrome_page.eval(f"[...{meter}.querySelectorAll('b')].map(b => b.textContent)") == [
-        "12,288 / 32,768 · 37.5%", "75%", "24 tok/s"]
+        "12.3k / 32.8k · 37.5%", "75%", "24 tok/s"]
+    assert chrome_page.eval(f"{meter}.querySelector('.meter-ring')?.dataset.pct") == "38"
+    assert chrome_page.eval(f"Boolean({meter}.querySelector('.meter-ring .meter-ring-fill'))")
+    # The shortcut hint lives inside the composer bar, apart from the model meter below it.
+    assert chrome_page.eval("$('hint').closest('#composer .bar') !== null")
+    assert chrome_page.eval("$('hint').getBoundingClientRect().bottom < $('model-meter').getBoundingClientRect().top")
+    for used, window, expected, cls in [
+        (128000, 200000, "128k / 200k · 64%", ""),
+        (173967, 1000000, "174k / 1000k · 17.4%", ""),
+        (108000, 128000, "108k / 128k · 84.4%", "warn"),
+        (124000, 128000, "124k / 128k · 96.9%", "high"),
+    ]:
+        chrome_page.eval(f"Object.assign(view.state, {{context_tokens: {used}, context_window: {window}}}); "
+                         "drawUsageMeter()")
+        assert chrome_page.eval(f"{meter}.querySelector('b').textContent") == expected
+        ring_classes = chrome_page.eval(f"[...{meter}.querySelector('.meter-ring').classList]")
+        assert (cls in ring_classes) if cls else ("warn" not in ring_classes and "high" not in ring_classes)
+    chrome_page.set_viewport(390, 800)
     assert chrome_page.eval(f"{meter}.scrollWidth <= {meter}.clientWidth")
     for value, expected in [("null", "—"), ("0", "0%")]:
         chrome_page.eval(f"view.state.last_usage.cached = {value}; drawUsageMeter()")

@@ -21,7 +21,7 @@
 > 请先用临时目录或仓库副本试用。项目内容可能发给你选择的模型服务，请只连接可信地址。详见[安全说明](docs/security.md)。
 
 1. **准备环境。** 安装 [Git for Windows][git]，为命令执行和集成终端提供 Git Bash。便携版已包含应用所需的 Python 和 Electron。
-2. **打开程序。** 完整解压 [v0.1.5-plus.1 的 ZIP][zip]，双击 `Freehand Windows.exe`。保留同目录下的文件和 `resources`。
+2. **打开程序。** 完整解压 [v0.1.5-plus.2 的 ZIP][zip]，双击 `Freehand Windows.exe`。保留同目录下的文件和 `resources`。
 3. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务，按需填写密钥。点击 **获取模型**，选好模型后点 **添加连接**。
 4. **试跑一次。** 保持顶部为 **对话**，让它「新建 hello.txt，写入你好，再读出文件内容」。点回复下方的文件改动查看结果。
 
@@ -59,13 +59,13 @@
 
 ## 查看上下文、缓存命中率和生成速度
 
-![输入框下方显示上下文已用 37.5%、缓存命中率 75% 和平均生成速度 87.5 tok/s](docs/assets/plus/usage.png)
+![输入框下方以圆环和 k 单位显示上下文 12.3k / 32.8k（37.5%）、缓存命中率 75% 和生成速度 87.5 tok/s](docs/assets/plus/usage.png)
 
 一次任务可能请求模型多次。输入框下方显示**最近一次普通模型请求**的数据。下表解释图中的示例数值。
 
 | 指标 | 怎么读 |
 | --- | --- |
-| 上下文 | 本次输入 12,288 个 Token，占配置窗口 32,768 的 37.5%。上限未知时只显示用量 |
+| 上下文 | 圆环进度显示本次输入 12.3k（12,288）Token，占配置窗口 32.8k（32,768）的 37.5%，悬停可看精确数值。上限未知时只显示用量 |
 | 缓存命中率 | 本次输入 Token 中有 75% 命中缓存。服务未返回缓存数据时显示「—」 |
 | 生成速度 | 输出 Token 数除以模型请求总秒数。包含等待首字的时间，不含本地命令执行时间 |
 
@@ -89,9 +89,9 @@ Install [Git for Windows][git], extract the [Windows x64 ZIP][zip] and run `Free
 This unsigned community preview runs commands with your account permissions, without sandboxing or per-command approval.
 Start with a disposable copy of your project and use a trusted model provider.
 
-[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.1/FreeHand-Plus-0.1.5-plus.1-win-x64.zip
-[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.1/SHA256SUMS.txt
-[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.1
+[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.2/FreeHand-Plus-0.1.5-plus.2-win-x64.zip
+[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.2/SHA256SUMS.txt
+[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.2
 [releases]: https://github.com/sxbg321/FreeHand-Plus/releases
 [upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.5
 [git]: https://gitforwindows.org/
