@@ -73,7 +73,7 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True)}
+            "next_question": (None, False, True), "windows_shell": (None, "auto", "powershell", "bash")}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -541,7 +541,9 @@ class Hub:
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
-                "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())}}
+                "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())},
+                **({"windows_shells": __import__("freehand.runtime.shell", fromlist=["windows_shells"])
+                    .windows_shells(s.get("windows_shell"))} if os.name == "nt" else {})}
 
     def save_key(self, service: str, key: str, make_default: bool = False) -> None:
         """An API key typed into the page: kept in auth.json like `freehand login <service>` keeps it. The only

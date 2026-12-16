@@ -5698,6 +5698,33 @@ async function openSettings(tab = null, adding = null) {
         editors.setAttribute("aria-label", "Open files in");
         editors.addEventListener("change", () => keep("freehand.editor", editors.value));
         pane.append(card("Open files in", "The editor that Open in editor uses", editors));
+        if (data.windows_shells) {
+          const ws = data.windows_shells;
+          const shellPick = el("select");
+          for (const [value, name] of [
+            ["auto", "Auto (Git Bash, fallback PowerShell)"],
+            ["powershell", "Native PowerShell"],
+            ["bash", "Git Bash"],
+          ]) {
+            const option = el("option", "", name);
+            option.value = value;
+            shellPick.append(option);
+          }
+          shellPick.value = v.windows_shell || "auto";
+          shellPick.setAttribute("aria-label", "Windows command shell");
+          shellPick.addEventListener("change", async () => {
+            try {
+              await post("/api/settings", { key: "windows_shell", value: shellPick.value });
+              toast("Shell setting saved");
+            } catch (err) { toast(err.message); }
+          });
+          const detected = [
+            ws.powershell ? "PowerShell ✓" : "PowerShell ✗",
+            ws.bash ? "Git Bash ✓" : "Git Bash ✗",
+          ].join(" · ");
+          pane.append(card("Windows command shell",
+            `Shell used for commands and integrated terminals (${detected})`, shellPick));
+        }
         pane.append(el("h3", "", "Notifications"));
         const blocked = "Notifications are blocked for this page: allow them in the browser's settings for this "
           + "site, then turn this on again.";

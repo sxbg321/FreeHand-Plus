@@ -477,6 +477,10 @@
     "As text, as a title you can open, or not at all":
       "显示为文字、可展开的标题，或不显示",
     "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
+    "Windows command shell": "Windows 命令行环境",
+    "Auto (Git Bash, fallback PowerShell)": "自动（优先 Git Bash，无则原生 PowerShell）",
+    "Native PowerShell": "原生 PowerShell",
+    "Shell setting saved": "命令行环境已保存",
     "When a reply is ready": "回复完成时",
     "A notification, while you are in another window or conversation": "当你在其他窗口或会话中时发送通知",
     "Notify when a reply is ready": "回复完成时通知",
@@ -524,6 +528,8 @@
     [/^(.+), given to the model at the start of every conversation$/, "$1，在每个会话开始时交给模型"],
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
+    [/^Shell used for commands and integrated terminals \((.+)\)$/,
+      "用于命令执行与内置终端的 Shell（$1）"],
   );
   const originals = new WeakMap();
   let language = "en", scheduled = false;

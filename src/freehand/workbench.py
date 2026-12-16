@@ -224,7 +224,7 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
-            "context_window", "max_output_tokens", "model_options", "service_tier"}
+            "context_window", "max_output_tokens", "model_options", "service_tier", "windows_shell"}
 
 
 def validate_advanced(values: dict) -> None:
@@ -283,6 +283,8 @@ def validate_advanced(values: dict) -> None:
             require(type(value) is int and 1 <= value <= 86400000, f"{key} must be 1–86400000 milliseconds.")
         elif key == "unbounded_connection_retries":
             require(type(value) is bool, f"{key} must be true or false.")
+        elif key == "windows_shell":
+            require(value in ("auto", "powershell", "bash"), "windows_shell must be auto, powershell or bash.")
         else:
             require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
 
@@ -345,11 +347,13 @@ class Workbench:
         if action == "state":
             return workbench_state.read()
         if action == "health":
+            shells = shell.windows_shells(session.load_settings().get("windows_shell")) if os.name == "nt" else None
             return {"version": __version__, "pid": os.getpid(), "started": self.started,
                     "busy": self.hub.busy(), "build": self.hub.build, "home": str(auth.home()),
                     "git": bool(shutil.which("git")), "disk_free": shutil.disk_usage(auth.home()).free,
                     "ui_bytes": workbench_state.size(), "terminals": len(self.terminals),
-                    "config_ok": self.config_problem() is None, "config_error": self.config_problem()}
+                    "config_ok": self.config_problem() is None, "config_error": self.config_problem(),
+                    **({"shells": shells} if shells else {})}
         if action == "trash":
             return {"items": [{"id": s["id"], "title": s.get("title"), "cwd": s.get("cwd"),
                                "updated": s.get("updated")} for s in all_records(True)]}
@@ -614,8 +618,13 @@ class Workbench:
                 command, name = data.get("command"), data.get("name")
                 require(command is None or (isinstance(command, str) and len(command) <= 4000),
                         "A script is one command line of up to 4000 characters.")
-                terminal_class = WindowsTerminal if os.name == "nt" else Terminal
-                term = terminal_class(cwd, c.dir.name)
+                if os.name == "nt":
+                    preferred_shell = data.get("shell") or session.load_settings().get("windows_shell")
+                    require(preferred_shell in (None, "auto", "powershell", "bash"),
+                            "Choose auto, powershell or bash.")
+                    term = WindowsTerminal(cwd, c.dir.name, preferred_shell=preferred_shell)
+                else:
+                    term = Terminal(cwd, c.dir.name)
                 term.name = str(name)[:60] if isinstance(name, str) else ""
                 self.terminals[term.id] = term
                 if command:

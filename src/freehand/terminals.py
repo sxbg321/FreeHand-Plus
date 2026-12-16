@@ -123,21 +123,29 @@ class Terminal:
 
 
 class WindowsTerminal(Terminal):
-    """A user-controlled Git Bash terminal using the Windows pseudoconsole."""
+    """A user-controlled PowerShell or Git Bash terminal using the Windows pseudoconsole."""
 
-    def __init__(self, cwd: Path, owner: str) -> None:
+    def __init__(self, cwd: Path, owner: str, preferred_shell: str | None = None) -> None:
         self._initialize(cwd, owner)
         self._closed = threading.Event()
+        self.shell_kind = "powershell"
         try:
             from winpty import PtyProcess, WinptyError
         except ImportError as exc:
             raise ValueError("Windows integrated terminals require pywinpty.") from exc
         try:
-            bash, *options, _, _ = shell_runtime.bash_command("")
-            self._pty = PtyProcess.spawn([bash, *options, "-i"], cwd=str(cwd), dimensions=(30, 100),
+            argv = shell_runtime.bash_command("", preferred=preferred_shell)
+            if shell_runtime.is_powershell(argv):
+                self.shell_kind = "powershell"
+                spawn_argv = shell_runtime.powershell_command("", exe=argv[0], interactive=True)
+            else:
+                self.shell_kind = "bash"
+                bash, *options, _, _ = argv
+                spawn_argv = [bash, *options, "-i"]
+            self._pty = PtyProcess.spawn(spawn_argv, cwd=str(cwd), dimensions=(30, 100),
                                          env={**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"})
         except (OSError, RuntimeError, WinptyError) as exc:
-            raise ValueError(f"Could not start Git Bash: {exc}") from exc
+            raise ValueError(f"Could not start Windows terminal: {exc}") from exc
         threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
 
     def _read(self) -> None:

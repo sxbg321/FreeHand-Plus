@@ -2976,6 +2976,11 @@
           : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
+        ...(data.shells ? [card(tr("Windows Shell", "Windows 命令行"),
+          `PowerShell: ${data.shells.powershell ? tr("Available", "可用") : tr("Not found", "未找到")} · `
+          + `Git Bash: ${data.shells.bash ? tr("Available", "可用") : tr("Not found", "未找到")}`,
+          value(data.shells.active === "powershell" ? "PowerShell"
+            : data.shells.active === "bash" ? "Git Bash" : tr("Not found", "未找到")))] : []),
         card(tr("Storage", "存储"), tr(`${size(data.ui_bytes)} of interface data · ${data.terminals} terminals`,
           `界面数据 ${size(data.ui_bytes)} · ${data.terminals} 个终端`), value(tr(`${size(data.disk_free)} free`,
           `剩余 ${size(data.disk_free)}`))),

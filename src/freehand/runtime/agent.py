@@ -223,6 +223,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream_max_retries": 5,
     "unbounded_connection_retries": True,
     "stream_idle_timeout_ms": 300000,
+    "windows_shell": None,
     "_doc": {
         "model": "logical model name sent to the API (the proxy at api_base maps it to deployments)",
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
@@ -1514,7 +1515,7 @@ class Agent:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
         try:
-            argv = _shell.bash_command(cmd, fallback=True)
+            argv = _shell.bash_command(cmd, fallback=True, preferred=self.cfg.get("windows_shell"))
         except FileNotFoundError as exc:
             return f"bash: {exc}"
         with open(outfile, "wb") as f:
