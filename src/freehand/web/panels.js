@@ -27,14 +27,24 @@
   const openUrl = (url) => { if (url) window.open(url, "_blank", "noopener"); };
 
   // ---- header ---------------------------------------------------------------------------------------------------
+  const folderButton = button("icon working-folder", "Open working folder", icon("folderOpen"));
+  let openingFolder = false;
+  folderButton.addEventListener("click", guard(async () => {
+    const where = place();
+    if (!where || openingFolder) return;
+    openingFolder = true;
+    drawHeader();
+    try { await openWorkingFolder(where); } finally { openingFolder = false; drawHeader(); }
+  }));
   const workspaceButton = button("icon workspace-menu", "Workspace overview", icon("overview"));
   workspaceButton.setAttribute("aria-haspopup", "menu");
   workspaceButton.dataset.menu = "workspace";
   const panelToggle = button("icon panel-toggle", "", icon("panel"));
-  $("more").after(workspaceButton, panelToggle);
+  $("more").after(folderButton, workspaceButton, panelToggle);
 
   function drawHeader() {
     const hasPlace = Boolean(place());
+    folderButton.disabled = !hasPlace || openingFolder;
     workspaceButton.disabled = !hasPlace;
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;

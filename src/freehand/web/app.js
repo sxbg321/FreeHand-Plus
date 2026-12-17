@@ -1275,11 +1275,18 @@ function userNode(ev) {
   return node;
 }
 
+async function openWorkingFolder(where) {
+  const result = await api("/api/workbench/open-folder", { ...where, focus_folder: Boolean(desktop?.focusFolder) });
+  if (result.folder) await desktop?.focusFolder?.(result.folder);
+}
+
 // Keep the session with the click: opening a menu or waiting for the OS must not follow a later session switch.
 async function fileAction(sid, path, action) {
   try {
-    await api(`/api/sessions/${sid}/file-action`, { path, action,
+    const result = await api(`/api/sessions/${sid}/file-action`, { path, action,
+      ...(action === "reveal" && desktop?.focusFolder ? { focus_folder: true } : {}),
       ...(action === "editor" ? { editor: recall("freehand.editor", "code") } : {}) });
+    if (action === "reveal" && result.folder) await desktop?.focusFolder?.(result.folder);
   }
   catch (err) { toast(err.message); }
 }

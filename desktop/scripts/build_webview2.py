@@ -96,6 +96,7 @@ def compile_host(target, scratch):
                     "/warnaserror+", "/out:" + str(target / EXE), "/win32icon:" + str(icon),
                     "/win32manifest:" + str(HOST / "app.manifest"), "/resource:" + str(HOST / "bridge.js") + ",bridge",
                     "/r:System.Web.Extensions.dll", "/r:System.Web.dll", "/r:System.Net.Http.dll",
+                    "/r:Microsoft.CSharp.dll",
                     "/r:" + str(target / "Microsoft.Web.WebView2.Core.dll"),
                     "/r:" + str(target / "Microsoft.Web.WebView2.WinForms.dll"),
                     scratch / "Version.cs", *sorted(HOST.glob("*.cs"))], check=True)

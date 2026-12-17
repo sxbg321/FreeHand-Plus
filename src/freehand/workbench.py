@@ -675,6 +675,16 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
+        if action == "open-folder":
+            _, cwd, _ = self.place(data)
+            if os.name == "nt":
+                try:
+                    os.startfile(cwd)
+                except OSError:
+                    raise WorkbenchError("Could not open the working folder.", 409) from None
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            return {"ok": True, "folder": str(cwd)} if data.get("focus_folder") is True else {"ok": True}
         c, cwd = self.context(data)
         if action == "terminal":
             operation = data.get("action")
@@ -708,12 +718,6 @@ class Workbench:
                 self.terminals.pop(term.id)
             else:
                 raise WorkbenchError("Unknown terminal operation.")
-            return {"ok": True}
-        if action == "open-folder":
-            if os.name == "nt":
-                os.startfile(cwd)
-            else:
-                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"

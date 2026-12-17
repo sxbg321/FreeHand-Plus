@@ -194,6 +194,23 @@ def file_preview(path: Path) -> dict[str, Any]:
     return {**info, "kind": "html" if info["can_browse"] else "text", "size": len(data), "text": text}
 
 
+def reveal_windows_file(path: Path) -> None:
+    """Use the shell's Unicode item API. Explorer's /select command can return 1 even on success."""
+    import ctypes
+
+    ole = ctypes.OleDLL("ole32")
+    shell = ctypes.OleDLL("shell32")
+    item = ctypes.c_void_p()
+    ole.CoInitialize(None)
+    try:
+        shell.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None)
+        # A single absolute PIDL with zero children selects that item in its parent.
+        shell.SHOpenFolderAndSelectItems(item, 0, None, 0)
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(item)
+        ctypes.windll.ole32.CoUninitialize()
+
+
 def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor: str = "code") -> None:
     info = linked_file_info(path)
     if action not in ("open", "reveal", "preview", "browser", "editor"):
@@ -213,11 +230,12 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
     elif sys.platform == "darwin":
         args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
-    elif sys.platform == "win32":
-        args = ["explorer.exe", "/select,", str(path)]
     else:
         args = ["xdg-open", str(path.parent) if action == "reveal" else target]
     try:
+        if sys.platform == "win32" and action == "reveal":
+            reveal_windows_file(path)
+            return
         if sys.platform == "win32" and action in ("open", "browser"):
             os.startfile(target)
             return
@@ -1189,6 +1207,8 @@ class Handler(BaseHTTPRequestHandler):
                 action = str(data.get("action", ""))
                 url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
+                if action == "reveal" and data.get("focus_folder") is True:
+                    return {"ok": True, "folder": str(path.parent)}
                 return {"ok": True}
             if action == "message":
                 images = []

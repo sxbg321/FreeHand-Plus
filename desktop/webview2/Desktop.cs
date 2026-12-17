@@ -149,6 +149,7 @@ internal sealed partial class Host
                 switch (method)
                 {
                     case "lastFolder": result = Folder; break;
+                    case "focusFolder": await FocusFolder(text); break;
                     case "rememberFolder":
                         if (value == null || Directory.Exists(text))
                         {

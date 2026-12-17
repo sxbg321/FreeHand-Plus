@@ -53,7 +53,10 @@
     "General": "通用", "Tools & connections": "工具与连接", "Workspace & data": "工作区与数据",
     "Application": "应用", "Settings sections": "设置分类", "Settings section": "设置分类",
     "Close settings": "关闭设置", "Workspace": "工作区", "Workspace tools": "工作区工具",
-    "Workspace overview": "工作区总览", "Hide terminal": "隐藏终端",
+    "Workspace overview": "工作区总览", "Open working folder": "打开工作目录", "Hide terminal": "隐藏终端",
+    "Could not open the working folder.": "无法打开工作目录。",
+    "The working folder is missing. Restore it or start a conversation in another folder.":
+      "工作目录不存在，请恢复目录或在其他文件夹中新建会话。",
     "Language": "语言", "Font": "字体", "Density": "密度", "Keyboard shortcuts": "快捷键",
     "Settings": "设置", "Account": "账户", "Defaults": "默认选项", "MCP servers": "MCP 服务",
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",

@@ -644,7 +644,7 @@
         [tick(order === "modified", tr("Recently modified", "最近修改")), () => { order = "modified";
           filesAt.set(sid, { folder, root, order, mode }); render(); }],
         "-",
-        [tr("Open working folder", "打开工作文件夹"), () => post("open-folder", {}, sid)],
+        [tr("Open working folder", "打开工作目录"), guard(() => openWorkingFolder({ session: sid }))],
         [tr("Open in editor", "在编辑器中打开"), () => editor(".", 1, sid)],
         [tr("Move to project…", "迁移到项目…"), guard(promote)],
       ]));

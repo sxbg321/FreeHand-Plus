@@ -34,6 +34,11 @@ async function check() {
   deliver({ id: pick.id, value: null });
   assert.equal(await attachment, "D:/工作/报告.pdf");
   assert.equal(await folder, null);
+  const focused = bridge.focusFolder("D:/工作");
+  assert.equal(calls.at(-1).method, "focusFolder");
+  assert.equal(calls.at(-1).value, "D:/工作");
+  deliver({ id: calls.at(-1).id, value: null });
+  await focused;
   const restart = bridge.restartService();
   deliver({ id: calls.at(-1).id, error: "Service is busy" });
   await assert.rejects(restart, /Service is busy/);

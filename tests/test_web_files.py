@@ -279,6 +279,20 @@ def test_programs_cannot_be_opened_and_html_downloads_cannot_execute(client, lau
     assert client.request(at + "/download?path=evil.html")[0] == 413
 
 
+def test_windows_reveal_selects_only_validated_files_and_returns_the_parent(client, launches, monkeypatch):
+    sid = client.request("/api/sessions", {})[1]["id"]
+    file = client.hub.cwd / "工作, 报告 #1.pdf"
+    file.touch()
+    selected = []
+    monkeypatch.setattr(server, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(server, "reveal_windows_file", selected.append)
+    url = f"/api/sessions/{sid}/file-action"
+    assert client.request(url, {"path": "missing", "action": "reveal"})[0] == 404
+    assert client.request(url, {"path": file.name, "action": "reveal", "focus_folder": True}) == (
+        200, {"ok": True, "folder": str(file.parent)})
+    assert selected == [file] and launches == []
+
+
 def test_native_failures_and_linux_fallback(client, launches, monkeypatch):
     sid = client.request("/api/sessions", {})[1]["id"]
     file = client.hub.cwd / "review.pdf"
@@ -313,7 +327,8 @@ def test_file_links_in_saved_and_streaming_replies(chrome_page, tmp_path, launch
         if desktop:
             chrome_page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
                 window.freehandDesktop = {platform: 'darwin', lastFolder: async () => null,
-                  rememberFolder: () => {}, onCommand: () => {}, attention: () => {}};
+                  rememberFolder: () => {}, onCommand: () => {}, attention: () => {},
+                  focusFolder: async path => { window.focusedFolder = path; }};
             """})
         chrome_page.navigate(server.address(httpd, hub))
         chrome_page.wait_for("Boolean(view.overview)")
@@ -345,6 +360,9 @@ def test_file_links_in_saved_and_streaming_replies(chrome_page, tmp_path, launch
                          ".click()")
         wait_until(lambda: len(launches) == 3, what="Finder request")
         assert launches[-1][0][1] == "-R"
+        if desktop:
+            chrome_page.wait_for("Boolean(window.focusedFolder)")
+            assert chrome_page.eval("window.focusedFolder") == str(c.cwd)
         downloads = tmp_path / "downloads"
         downloads.mkdir()
         chrome_page.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})

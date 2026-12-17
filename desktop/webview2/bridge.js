@@ -33,6 +33,7 @@
   window.freehandDesktop = Object.freeze({
     platform: "win32",
     pickFolder: () => call("pickFolder"),
+    focusFolder: folder => call("focusFolder", folder),
     lastFolder: () => call("lastFolder"),
     rememberFolder: folder => send("rememberFolder", folder),
     saveAs: name => call("saveAs", String(name)),

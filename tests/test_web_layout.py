@@ -44,13 +44,14 @@ def press_enter(page):
                                          "windowsVirtualKeyCode": 13})
 
 
-def assert_three_header_icons(page):
+def assert_header_icons(page):
     assert page.eval("(() => {const buttons = [...document.querySelectorAll('.head-tools button')]; "
                      "const boxes = buttons.map(b => b.getBoundingClientRect()); "
-                     "return buttons.length === 3 && buttons.every(b => b.checkVisibility() && !b.textContent) "
+                     "return buttons.length === 4 && buttons[1].matches('.working-folder') "
+                     "&& buttons.every(b => b.checkVisibility() && !b.textContent) "
                      "&& boxes.every(b => b.width === 30 && b.height === 30 && b.top === boxes[0].top) "
-                     "&& boxes[1].left - boxes[0].right === boxes[2].left - boxes[1].right "
-                     "&& boxes[2].right <= innerWidth && $('title').getBoundingClientRect().right <= boxes[0].left})()")
+                     "&& boxes.every((b, i) => !i || b.left - boxes[i-1].right === 4) "
+                     "&& boxes[3].right <= innerWidth && $('title').getBoundingClientRect().right <= boxes[0].left})()")
 
 
 def test_menu_triggers_toggle_with_real_pointer_and_keyboard_events(client, chrome_page):
@@ -188,7 +189,7 @@ def test_settings_dismisses_only_a_complete_backdrop_click(client, chrome_page):
     assert not chrome_page.exceptions
 
 
-def test_header_has_three_aligned_icons_with_and_without_a_project(client, chrome_page):
+def test_header_has_aligned_icons_with_and_without_a_project(client, chrome_page):
     project = wb.create(client)
     conversation = wb.create(client, True)
     start(chrome_page, client, project)
@@ -197,7 +198,7 @@ def test_header_has_three_aligned_icons_with_and_without_a_project(client, chrom
         chrome_page.eval("setChanges({files:[{path:'example.txt'}], label:'Current turn'})")
         for width, height in [(1440, 900), (800, 700), (390, 700), (320, 620)]:
             chrome_page.set_viewport(width, height)
-            assert_three_header_icons(chrome_page)
+            assert_header_icons(chrome_page)
         workspace_menu(chrome_page)
         assert chrome_page.eval("document.querySelector('.overview-changes .overview-hint').textContent") == "1 file"
         menu_item(chrome_page, "Terminal")
@@ -208,15 +209,45 @@ def test_header_has_three_aligned_icons_with_and_without_a_project(client, chrom
         chrome_page.set_viewport(1440, 900)
         chrome_page.eval("document.querySelector('.panel-toggle').click()")
         chrome_page.wait_for("!$('drawer').hidden")
-        assert_three_header_icons(chrome_page)
+        assert_header_icons(chrome_page)
         assert chrome_page.eval("document.querySelector('.panel-toggle').getAttribute('aria-pressed')") == "true"
         chrome_page.eval("document.querySelector('.panel-toggle').click(); clearSession()")
-        assert_three_header_icons(chrome_page)
+        assert_header_icons(chrome_page)
         assert chrome_page.eval("$('more').disabled && view.changes === null")
         if sid == project:
             chrome_page.eval("keep('freehand.panelTab', 'changes'); document.querySelector('.panel-toggle').click()")
             chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=files]'))")
             chrome_page.eval("closeDrawer()")
+    assert not chrome_page.exceptions
+
+
+def test_working_folder_follows_the_clicked_session_and_language(client, chrome_page, monkeypatch):
+    opened = []
+    if wb.os.name == "nt":
+        monkeypatch.setattr(wb.os, "startfile", opened.append)
+    else:
+        monkeypatch.setattr(wb.workbench, "run", lambda cwd, args: opened.append(cwd))
+    project, conversation = wb.create(client), wb.create(client, True)
+    chrome_page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        window.focusedFolders = [];
+        window.freehandDesktop = { platform: 'linux', focusFolder: async path => focusedFolders.push(path) };
+    """})
+    start(chrome_page, client, project)
+    assert chrome_page.eval("document.querySelector('.working-folder').title") == "Open working folder"
+    click_control(chrome_page, ".working-folder")
+    wb.wait_until(lambda: len(opened) == 1)
+    assert opened == [client.hub.cwd]
+    chrome_page.eval(f"openSession({json.dumps(conversation)})")
+    chrome_page.wait_for(f"view.state?.id === {json.dumps(conversation)}")
+    chrome_page.eval("freehandLanguage('zh')")
+    assert chrome_page.eval("document.querySelector('.working-folder').getAttribute('aria-label')") == "打开工作目录"
+    click_control(chrome_page, ".working-folder")
+    wb.wait_until(lambda: len(opened) == 2)
+    assert opened[-1] == client.hub.controller(conversation).cwd != client.hub.cwd
+    chrome_page.wait_for("focusedFolders.length === 2")
+    assert chrome_page.eval("focusedFolders") == list(map(str, opened))
+    chrome_page.eval("clearSession(); view.cwd = null; dispatchEvent(new Event('freehand-state'))")
+    assert chrome_page.eval("document.querySelector('.working-folder').disabled")
     assert not chrome_page.exceptions
 
 
@@ -284,7 +315,8 @@ def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_pag
     labels = chrome_page.eval("[...document.querySelectorAll('.pop button')]"
                               ".map(b => (b.querySelector('.menu-label') || b).textContent)")
     # one flat list, no "More tools…"; the web preview is a tab of the side panel, not repeated here
-    assert labels == ["Files", "Changes", "Terminal", "Open in VS Code", "Commit", "Git actions…", "Project scripts…"]
+    assert labels == ["Files", "Changes", "Multi-Agent", "Terminal", "Open in VS Code", "Commit",
+                      "Git actions…", "Project scripts…"]
     mark = ".overview-editor svg.fi-vscode"
     assert chrome_page.eval(f"getComputedStyle(document.querySelector('{mark}')).color") in (
         "rgb(26, 133, 212)", "rgb(105, 177, 255)")                      # VS Code's blue, light or dark theme

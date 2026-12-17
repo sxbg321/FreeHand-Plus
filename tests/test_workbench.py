@@ -326,6 +326,26 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     assert post(client, "git", sid, action="push")[0] == 400  # no network operation without an explicit user action
 
 
+def test_open_folder_uses_the_session_workdir_or_a_listed_project(client, tmp_path, monkeypatch):
+    opened = []
+    if os.name == "nt":
+        monkeypatch.setattr(os, "startfile", opened.append)
+    else:
+        monkeypatch.setattr(workbench, "run", lambda cwd, args: opened.append(cwd))
+    sid = create(client)
+    actual = tmp_path / "工作目录 1"
+    actual.mkdir()
+    client.hub.controller(sid).agent.cfg["workdir"] = str(actual)
+    assert post(client, "open-folder", sid, folder=str(tmp_path), focus_folder=True) == (
+        200, {"ok": True, "folder": str(actual)})
+    assert post(client, "open-folder", folder=str(client.hub.cwd)) == (200, {"ok": True})
+    assert post(client, "open-folder", folder=str(tmp_path))[0] == 404
+    assert post(client, "open-folder")[0] == 409
+    actual.rmdir()
+    assert post(client, "open-folder", sid)[0] == 409
+    assert opened == [actual, client.hub.cwd]
+
+
 def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
     sid = create(client)
     c = client.hub.controller(sid)
