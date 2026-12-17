@@ -19,7 +19,7 @@ def test_desktop_source_ui_and_cli_selection():
     assert result.stdout == "ok\n"
 
 
-@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js"])
+@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js", "webview2_bridge.js"])
 def test_desktop_service_recovery(script):
     node = shutil.which("node")
     if not node:
@@ -27,6 +27,8 @@ def test_desktop_service_recovery(script):
     result = subprocess.run([node, str(Path(__file__).with_name(script))], capture_output=True,
       text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+    if script == "webview2_bridge.js":
+        assert result.stdout == "ok\n"
 
 
 def test_packaging_includes_cli_and_signed_release_configuration():
@@ -39,13 +41,15 @@ def test_packaging_includes_cli_and_signed_release_configuration():
     assert data["dependencies"]["electron-updater"]
     assert "bundle:cli" in data["scripts"]["dist"]
     source = (ROOT / "desktop" / "main.js").read_text()
-    assert source.index('"freehand", "freehand"') < source.index('const dirs =')
+    assert 'const CLI = WINDOWS ? "freehand.exe" : "freehand"' in source
+    assert source.index('"freehand", CLI') < source.index('const dirs =')
     updates = (ROOT / "desktop" / "updates.js").read_text()
     assert "updates.js" in data["build"]["files"]
     assert 'autoUpdater.autoDownload = false' in updates
     assert 'autoUpdater.autoInstallOnAppQuit = false' in updates
     assert 'event.sender === win?.webContents' in source
-    assert 'if (DEVELOPMENT) return' in source
+    check = source.split("async function checkUpdates() {", 1)[1]
+    assert check.index("if (DEVELOPMENT) {") < check.index("return { message:") < check.index("createUpdates")
     assert 'extraMetadata.freehandDevelopment=true' in (ROOT / "desktop/scripts/dev-app.js").read_text()
 
 

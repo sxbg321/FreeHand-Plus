@@ -1,16 +1,19 @@
 # FreeHand Plus · Windows 便携版使用与构建指南
 
-这个移植版基于微软研究院的 Freehand v0.1.5，复用上游的 Electron 工作台和 agent 运行时，并面向 Windows x64 与中文用户深度增强。
+从 v0.1.5-plus.4 起，Windows x64 便携包使用 C#、WinForms 和系统 WebView2，复用现有 Web 工作台和 Agent 后端。
+下载约 23 MiB，解压约 74 MiB。旧的 Electron 构建仍可从源码生成。
 
 ## 开始试用
 
-1. 把 ZIP 完整解压到一个本地文件夹，再双击 `Freehand Windows.exe`。旁边的文件和 `resources` 文件夹需要一起保留。
+1. 在 Windows 10/11 x64 完整解压到新目录，保留 DLL 和 `python` 文件夹，双击 `FreeHand Plus.exe`。
+   需要 .NET Framework 4.8 和 [WebView2 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
+   如果提示缺少运行时，请使用微软官方安装程序。浏览器缓存占用的磁盘空间不计入 ZIP 大小。
 2. 在左下角点 **设置 → 模型**，添加一个模型连接（或使用 **导入配置** 加载已有 JSON）。可选 14 家国内服务商预设、ChatGPT 登录、OpenAI / Anthropic API Key、Ollama / LM Studio 或任意兼容端点。
 3. 保持对话顶部为 **对话**，先试一句「新建 hello.txt，写入 Hello Freehand，再读出文件内容」。每个独立对话会创建自己的工作文件夹；选定项目文件夹后，命令将在该项目中执行。
 
 ### 原生 PowerShell 与命令行环境
 
-便携包内含 Electron 和 Python，无需 WSL，也**不再强依赖 Git Bash**。
+便携包内含一套 Python 3.12，供本地服务及命令行使用。无需 WSL，也**不再强依赖 Git Bash**。
 
 - 默认自动模式（`auto`）：已安装 Git Bash 时优先使用 Git Bash，未安装时自动无缝回退到 Windows 原生 PowerShell（优先 `pwsh.exe`，其次系统自带 `powershell.exe`）。
 - 可在 **设置 → 通用 → Windows 命令行环境** 或环境变量 `FREEHAND_SHELL`（`auto` / `powershell` / `bash`）中随时切换；如需指定自定义路径，可设置 `FREEHAND_POWERSHELL` 或 `FREEHAND_BASH`。
@@ -36,6 +39,23 @@
 后端设置、模型登录和会话数据默认放在 `%LOCALAPPDATA%\Freehand Windows`，桌面偏好放在 `%APPDATA%\Freehand Windows`。替换解压目录即可升级应用，原有用户数据自动保留。
 
 ## 从源码构建
+
+### WebView2 轻量版
+
+在 Windows x64 安装 uv 和 .NET Framework 4.8。构建脚本使用系统的 Framework64 C# 编译器、Windows PowerShell
+及固定版本、校验 SHA-256 的 WebView2 SDK。运行以下命令会在临时目录解压成品，启动隐藏窗口，检查工作台、
+本地服务认证、设置读写和带中文路径的附件。测试不调用模型。构建时需要联网下载未缓存的依赖。
+
+```powershell
+Set-Location desktop
+.\scripts\build-webview2.cmd --smoke
+```
+
+已安装 Node.js 时也可用 `npm.cmd run dist:webview2 -- --smoke`，无需安装 Electron 依赖。
+产物为 `desktop/dist/FreeHand-Plus-<版本>-win-x64.zip` 和 `desktop/dist/SHA256SUMS.txt`。
+Plus 发行号由 `desktop/package.json` 中的 `freehandPlusVersion` 指定，上游核心版本独立维护。
+
+### Electron 兼容构建
 
 在 x64 Windows 安装 uv 和 Node.js 22.12 或以上。在本分支的源码根目录运行以下命令：
 

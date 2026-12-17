@@ -4,7 +4,8 @@ name: Release
 # (PyPI publisher: this repository, workflow release.yml, environment pypi).
 on:
   push:
-    tags: ["v*"]
+    # Community Windows builds have their own distribution, separate from the upstream PyPI package.
+    tags: ["v*", "!v*-plus.*"]
 
 permissions:
   contents: read

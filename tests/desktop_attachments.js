@@ -21,7 +21,8 @@ const context = vm.createContext({
   __dirname: root, URL, process: { env: {}, platform },
   require(name) {
     if (name === "electron") return {
-      app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
+      app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false,
+        setAppUserModelId() {}, setPath() {}, quit() {} },
       BrowserWindow: FakeWindow,
       ipcMain: { on() {}, handle: (name, handler) => handlers.set(name, handler) },
       nativeImage: { async createThumbnailFromPath(file, size) {
@@ -31,6 +32,7 @@ const context = vm.createContext({
       } },
     };
     if (name === "node:fs") return {
+      mkdirSync() {},
       readFileSync() { throw Error("No saved state"); },
       promises: { async stat(file) {
         stats.push(file);
@@ -40,6 +42,7 @@ const context = vm.createContext({
     };
     if (name === "node:path") return nativePath;
     if (name === "node:os") return require(name);
+    if (name === "./tray") return require("../desktop/tray");
     if (name === "./package.json" || name === "./recovery") return {};
     if (name === "./notice") {
       return { createNotices: () => ({ show() {}, clear() {}, resized() {}, clicked() {}, close() {} }) };

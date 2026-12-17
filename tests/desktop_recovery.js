@@ -12,5 +12,6 @@ try {
   recovery.ack(file, { "freehand.drafts": { a: "latest" } });
   assert.deepEqual(recovery.read(file), {});
   assert.throws(() => recovery.save(file, { credentials: "forbidden" }));
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows exposes the read-only attribute through stat, not the file's access control list.
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

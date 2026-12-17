@@ -13,6 +13,7 @@
     "app": "npm run bundle:cli && node scripts/dev-app.js",
     "dist": "npm run bundle:cli && electron-builder",
     "dist:win": "node scripts/build-windows.js",
+    "dist:webview2": "scripts\\build-webview2.cmd",
     "bundle:cli": "sh scripts/bundle-cli.sh",
     "test:build-deps": "node ../tests/desktop_build_dependencies.js",
     "test:updates": "node ../tests/desktop_updates.js && node ../tests/desktop_release_updates.js"
@@ -92,6 +93,7 @@
     "node": ">=22.12.0"
   },
   "freehandUpdateChannel": "preview",
+  "freehandPlusVersion": "0.1.5-plus.4",
   "freehandUpdateRepo": "sxbg321/FreeHand-Plus",
   "freehandMacSigned": false
 }

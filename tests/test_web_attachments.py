@@ -66,6 +66,28 @@ def test_wechat_drop_is_a_removable_card_and_sends_the_original_reference(attach
     assert page.eval("input.value === '' && view.files.length === 0 && $('thumbs').hidden")
 
 
+def test_webview2_resolves_files_without_crossing_drafts_or_restoring_cancelled_files(attachments):
+    page, _ = attachments
+    page.eval("""
+      delete desktop.pathFor;
+      desktop.resolvePath = f => new Promise(resolve => { window.finishPath = () => resolve('D:/工作/' + f.name); });
+    """)
+    assert drop(page)
+    assert page.eval("pendingAttachments().length") == 1
+    page.eval("keepDraft(); view.session = 'other'; bringDraft(); finishPath()")
+    page.wait_for("!attachmentReads.length")
+    assert page.eval("view.files.length") == 0
+    page.eval("keepDraft(); view.session = null; bringDraft()")
+    assert page.eval("view.files[0].path") == "D:/工作/" + NAME
+    assert drop(page, "discard.pdf")
+    page.eval("document.querySelector('#thumbs .reading button').click(); finishPath()")
+    assert page.eval("view.files.length === 1 && !attachmentReads.length")
+    assert drop(page, "my paper.pdf", shift=True)
+    page.eval("finishPath()")
+    page.wait_for("!attachmentReads.length")
+    assert page.eval("input.value") == json.dumps("D:/工作/my paper.pdf", ensure_ascii=False) + " "
+
+
 def test_document_only_send_does_not_run_a_slash_command(attachments):
     page, model = attachments
     drop(page, '月度考勤 "final" 1.xlsx')

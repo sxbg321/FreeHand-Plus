@@ -75,7 +75,7 @@ function harness(first) {
         return JSON.stringify({ session: "#session/s1" });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
-      if (name === "node:path") return path;
+      if (name === "node:path") return path.posix;
       if (name === "./package.json") return { freehandDevelopment: true };
       if (name === "./notice") return { createNotices: () => ({ close() {} }) };
       if (name === "./recovery") return {
@@ -92,17 +92,19 @@ function harness(first) {
         const child = new EventEmitter();
         child.stdout = new EventEmitter();
         child.stderr = new EventEmitter();
+        child.stdout.setEncoding = child.stderr.setEncoding = function () { return this; };
         queueMicrotask(() => {
           if (answer instanceof Error) {
             child.stderr.emit("data", answer.message);
-            child.emit("exit", 1);
+            child.emit("close", 1);
           } else {
             child.stdout.emit("data", JSON.stringify(answer) + "\n");
-            child.emit("exit", 0);
+            child.emit("close", 0);
           }
         });
         return child;
       } };
+      if (name === "./tray") return require("../desktop/tray");
       throw new Error(`Unexpected dependency: ${name}`);
     },
   });

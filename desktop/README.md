@@ -1,5 +1,8 @@
 # Freehand desktop
 
+For the lightweight Windows x64 distribution, see [the WebView2 build guide](WINDOWS.md).
+It uses the same local service in a C# WinForms window. The following instructions cover the Electron build.
+
 A window around `freehand web`. The Electron shell has no agent logic: released builds include the CLI, while a
 development checkout prefers its own `.venv` CLI, then an installed `freehand`. It asks for the background server
 (`freehand web --background`, which starts one when there

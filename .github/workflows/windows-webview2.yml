@@ -1,0 +1,42 @@
+name: Windows WebView2
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [freehand-plus]
+    paths:
+      - '.github/workflows/windows-webview2.yml'
+      - 'desktop/webview2/**'
+      - 'desktop/scripts/build-webview2.cmd'
+      - 'desktop/scripts/build_webview2.py'
+      - 'desktop/package.json'
+      - 'src/freehand/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Verify bridge isolation and message delivery
+        run: node tests/webview2_bridge.js
+      - name: Build and smoke-test the extracted desktop
+        run: .\desktop\scripts\build-webview2.cmd --smoke
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-webview2-x64
+          path: |
+            desktop/dist/FreeHand-Plus-*-win-x64.zip
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0

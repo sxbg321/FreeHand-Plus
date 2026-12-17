@@ -1,9 +1,13 @@
-# FreeHand Plus · Windows 中文 AI 编程助手
+# FreeHand Plus · 轻量 Windows 中文 AI 编程助手
 
 用中文描述任务，让 AI 在本机改文件、跑测试，再在同一窗口逐行查看改动。
 支持 **14 家国内常用模型服务商预设**、自建 OpenAI 兼容网关，以及 Ollama / LM Studio 本地模型。
 
-**[下载 Windows x64 便携版 (v0.1.5-plus.3)][zip]** · [版本说明][release] · [SHA-256 校验][hash] · [快速开始](#快速开始) · [English](#english)
+**[下载 Windows x64 · 23 MiB][zip]** · [v0.1.5-plus.4][release] · [SHA-256][hash] · [快速开始](#快速开始) · [English](#english)
+
+**下载体积缩小约 88%**。上版 ZIP 为 196.3 MiB，新版约 23.1 MiB，解压后约 73.6 MiB。
+新版用 C# 原生窗口和 Windows 的 WebView2 显示工作台，包内只带一套 Python 3.12，无需另装 Python 或 Node.js。
+数字按两个版本的 x64 ZIP 比较，不含系统运行时、浏览器缓存或项目依赖。
 
 基于 [Microsoft Research FreeHand][upstream] 的社区桌面版，默认简体中文，可切换英文。**原生支持 PowerShell，无需 WSL，也不再强依赖 Git Bash。**
 
@@ -15,6 +19,9 @@
 `25:00:00`。截图来自 Windows 便携版，文件写入和 5 个测试都在本机实际执行。模型回复和用量由本地模拟服务提供，仅作界面演示。
 
 ## 核心亮点
+
+- **轻量独立窗口**：复用系统 WebView2，保留托盘、全局快捷键、通知、文件夹选择、另存为和本地附件。
+  默认按 `Alt+Space` 显示或隐藏窗口，快捷键被占用时可在 **设置 → 关于** 更换。
 
 - **原生 PowerShell 支持，解除 Git Bash 强依赖**：Windows 10/11 开箱即用；未安装 Git Bash 时自动回退到原生 PowerShell（支持 `pwsh.exe` / `powershell.exe`、UTF-8 中文编码与进程树取消），已装 Git Bash 时也可在 **设置 → 通用 → Windows 命令行环境** 中自由切换。
 - **14 家国内模型预设 + 模型自动导入 + 识图控制**：内置 DeepSeek、通义千问（百炼）、月之暗面 Kimi、智谱 GLM、MiniMax、硅基流动、火山方舟（豆包）、腾讯混元、百度千帆、阶跃星辰、零一万物、百川智能、讯飞星火与魔搭社区；支持自动拉取模型列表与上下文/识图元数据。
@@ -31,7 +38,9 @@
 > 当前为未签名社区预览版。模型能以你的 Windows 账户权限执行命令，默认没有沙箱，也不会逐条请求确认。
 > 请先用临时目录或仓库副本试用。项目内容可能发给你选择的模型服务，请只连接可信地址。详见[安全说明](docs/security.md)。
 
-1. **打开程序。** 完整解压 [v0.1.5-plus.3 的 ZIP][zip]，双击 `Freehand Windows.exe`。便携版已包含 Python 和 Electron，无需 WSL，未安装 Git Bash 时直接使用系统原生 PowerShell（如需使用 Git 面板或 Git Bash，可按需安装 [Git for Windows][git]）。
+1. **打开程序。** 将 [v0.1.5-plus.4 的 ZIP][zip] 完整解压到新文件夹，双击 `FreeHand Plus.exe`。
+   需要 Windows 10/11 x64、.NET Framework 4.8 和 [WebView2 运行时][wv2]。如需 Git 面板请安装 [Git for Windows][git]。
+   从 Electron 版升级时，先退出旧版托盘程序。会话和连接共用原来的数据目录，托盘和快捷键偏好需单独设置。
 2. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务商预设或自定义接口，填写密钥后点 **获取模型**，选好模型点击 **添加连接**。也可直接点击 **导入配置** 批量导入 JSON。
 3. **测试能力。** 点击 **测试连接**、**测试延迟** 或 **测试识图** 验证接口连通性、首字延迟与真实识图能力。
 4. **试跑一次。** 保持顶部为 **对话**，让它「新建 hello.txt，写入你好，再读出文件内容」。点回复下方的文件改动查看结果，或打开右侧 **多智能体** 面板体验多模型并行协作。
@@ -86,7 +95,7 @@
 
 ## 版本与源码
 
-- 已在 Windows 11 x64 完成离线全量自动化测试与便携版冒烟验证。预设入口的可用模型和费用取决于你的账户。
+- 轻量版经过 Windows x64 解压启动和工作台冒烟验证。预设入口的可用模型和费用取决于你的账户。
 - 在 **设置 → 关于** 或系统托盘菜单可检查更新、切换更新通道（预览版 / 稳定版）与配置关闭最小化到托盘；便携版替换解压目录即可升级，原有设置和会话保留。详见 [Windows 指南](desktop/WINDOWS.md)。
 - FreeHand Plus 基于 [FreeHand v0.1.5][upstream]，沿用上游的智能体循环与核心设计，由社区独立维护，未经微软背书。可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
 
@@ -100,11 +109,15 @@ FreeHand Plus is a Windows desktop AI coding agent based on Microsoft FreeHand. 
 - **Desktop System Tray & Auto-Update**: Minimize to tray on close, unseen reply indicator, tray quick actions, and Windows update checking.
 - **Visual MCP, Skills & Multi-Agent Workbench**: Manage Stdio/HTTP MCP servers (with presets, `mcpServers` JSON import/export, and live tool testing), edit/preview Skills, and orchestrate multi-agent parallel broadcast, sequential pipelines, handoffs, and synthesis.
 
-Extract the [Windows x64 ZIP][zip] and run `Freehand Windows.exe`. This unsigned community build runs commands with your account permissions, without sandboxing or per-command approval. Start with a disposable copy of your project and use a trusted model provider.
+The [Windows x64 ZIP][zip] is about 23 MiB, down from 196 MiB. The native C# window uses the system
+[Edge WebView2 runtime][wv2] and .NET Framework 4.8. Python 3.12 is included. Extract the whole archive into
+a new folder and open `FreeHand Plus.exe`. This unsigned community build runs commands with your account
+permissions, without sandboxing or per-command approval. Start with a disposable project and a trusted provider.
 
-[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.3/FreeHand-Plus-0.1.5-plus.3-win-x64.zip
-[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.3/SHA256SUMS.txt
-[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.3
+[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.4/FreeHand-Plus-0.1.5-plus.4-win-x64.zip
+[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.4/SHA256SUMS.txt
+[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.4
+[wv2]: https://developer.microsoft.com/microsoft-edge/webview2/
 [releases]: https://github.com/sxbg321/FreeHand-Plus/releases
 [upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.5
 [git]: https://gitforwindows.org/

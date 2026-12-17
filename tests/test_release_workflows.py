@@ -96,6 +96,10 @@ def test_plus_readme_links_matching_windows_package_and_checksums():
     links = dict(re.findall(r"^\[(\w+)\]: (\S+)$", source, re.MULTILINE))
     release = "https://github.com/sxbg321/FreeHand-Plus/releases"
     version = links["release"].split("/")[-1].removeprefix("v")
+    package = json.loads((ROOT / "desktop/package.json").read_text())
+    assert package["freehandPlusVersion"] == version
+    assert "dist:webview2" in package["scripts"]
+    assert '"!v*-plus.*"' in (WORKFLOWS / "release.yml").read_text()
     assert links["release"] == f"{release}/tag/v{version}"
     assert links["zip"] == f"{release}/download/v{version}/FreeHand-Plus-{version}-win-x64.zip"
     assert links["hash"] == f"{release}/download/v{version}/SHA256SUMS.txt"

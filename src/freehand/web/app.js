@@ -3961,6 +3961,23 @@ function attach(files, asPaths = false) {
     if (path && asPaths) { paths.push(path); continue; }
     const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
     const text = !/^image\//.test(file.type) && isText(file);
+    // WebView2 resolves user-selected files asynchronously. Keep the original draft while the path is in flight.
+    if (desktop?.resolvePath && (asPaths || (!text && !image))) {
+      const read = { key, name: file.name };
+      attachmentReads.push(read);
+      desktop.resolvePath(file).then((local) => {
+        if (read.cancelled) return;
+        if (!local) throw new Error("Requires a local file path");
+        if (asPaths && draftKey() === key) insertPaths([local]);
+        else if (!texts.some((item) => item.path === local)) {
+          texts.push({ name: file.name, size: file.size, path: local });
+          draftFiles[key] = texts;
+        }
+        attachmentReads.splice(attachmentReads.indexOf(read), 1);
+      }).catch((error) => { if (!read.cancelled) read.error = error.message; })
+        .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
+      continue;
+    }
     if (!text && !image) {
       if (path) {
         if (texts.some((f) => f.path === path)) continue;
