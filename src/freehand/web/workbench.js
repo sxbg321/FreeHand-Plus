@@ -3967,6 +3967,10 @@
         }
       })));
       if (desktop?.getDesktopPrefs) {
+        if (window.freehandVoice) help.push(card(tr("Offline dictation", "离线语音输入"),
+          tr("Chinese and English · sherpa-onnx · Audio stays on this device.",
+            "中英文双语 · sherpa-onnx · 音频仅在本机处理。"),
+          button(tr("Manage voice pack", "管理语音包"), window.freehandVoice.manage)));
         const dp = await desktop.getDesktopPrefs().catch(() => null);
         if (dp && active(body)) {
           help.push(card(tr("System tray", "系统托盘"),

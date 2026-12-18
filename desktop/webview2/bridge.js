@@ -32,6 +32,8 @@
   const send = (name, value) => { call(name, value).catch(() => {}); };
   window.freehandDesktop = Object.freeze({
     platform: "win32",
+    voice: action => action === "record" && !navigator.userActivation.isActive
+      ? Promise.resolve({ cancelled: true }) : call("voice", action),
     pickFolder: () => call("pickFolder"),
     focusFolder: folder => call("focusFolder", folder),
     lastFolder: () => call("lastFolder"),

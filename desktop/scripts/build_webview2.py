@@ -115,7 +115,7 @@ def smoke_test(folder, scratch):
     result = subprocess.run([folder / EXE], env=env, cwd=scratch, timeout=100)
     outcome = json.loads(report.read_text(encoding="utf-8-sig")) if report.exists() else {}
     print(f"WebView2 smoke ({time.monotonic() - start:.2f}s including shutdown):", outcome, flush=True)
-    checks = ("ready", "bridge", "signedIn", "prefs", "files", "recovery")
+    checks = ("ready", "bridge", "signedIn", "prefs", "files", "recovery", "voice")
     if result.returncode or not all(outcome.get(k) for k in checks):
         raise RuntimeError("The extracted WebView2 app did not pass startup and bridge checks")
 
@@ -134,6 +134,7 @@ def main():
         sdk_files(folder)
         version = compile_host(folder, scratch)
         bundle_python(folder / "python")
+        shutil.copyfile(HOST / "voice.py", folder / "python/voice.py")
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copyfile(DESKTOP.parent / name, folder / name)
         shutil.copyfile(HOST / "README.md", folder / "Start Here.md")

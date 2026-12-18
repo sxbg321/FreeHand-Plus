@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -559,6 +560,7 @@ function dismissOnOutside(box, done) {
 }
 
 function openDialog(build, cls = "") {
+  window.freehandVoice?.cancel();
   if (document.querySelector(".pop")) leaveMenu();
   // Settings stays open under a question it asks (remove this? which name?): that one gets a dialog of its own,
   // on top, and the settings page is there as it was when it is answered.
@@ -3553,6 +3555,7 @@ function keepDraft() {
   if (view.session && view.overview && had !== hasDraft(key)) drawSessions();
 }
 function bringDraft() {
+  window.freehandVoice?.cancel();
   hidePopup();
   const key = draftKey();
   backlog.at = -1;
@@ -3599,6 +3602,7 @@ function clearSession(loading = false) {
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
 async function openSession(id, carry = false) {
+  if (id !== view.session) window.freehandVoice?.cancel();
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const load = stopListening();
@@ -4190,6 +4194,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
+  if (window.freehandVoice?.active()) return;
   if (view.sending) return;                           // prevent duplicate turns on rapid double-Enter
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {

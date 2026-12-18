@@ -92,8 +92,11 @@ internal sealed partial class Host : Form
                 Hide();
             }
         };
+        VisibleChanged += (s, e) => { if (!Visible) CancelVoice(true); };
+        Resize += (s, e) => { if (WindowState == FormWindowState.Minimized) CancelVoice(true); };
         FormClosed += (s, e) => {
             closing = true;
+            CancelVoice();
             health.Dispose();
             updates.Dispose();
             deadline.Dispose();
@@ -122,7 +125,7 @@ internal sealed partial class Host : Form
             Core.Settings.IsGeneralAutofillEnabled = false;
             Core.Settings.IsStatusBarEnabled = false;
             Core.NavigationStarting += (s, e) => {
-                if (service.Trusted(e.Uri)) return;
+                if (service.Trusted(e.Uri)) { CancelVoice(); return; }
                 e.Cancel = true;
                 if (e.IsUserInitiated && !e.IsRedirected) External(e.Uri);
             };
@@ -137,6 +140,7 @@ internal sealed partial class Host : Form
                 e.State = paste ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             };
             Core.WebMessageReceived += OnMessage;
+            Core.ProcessFailed += (s, e) => CancelVoice();
             Core.NavigationCompleted += async (s, e) => {
                 if (closing || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
                 if (!e.IsSuccess || !service.Trusted(Core.Source)) { Fail("Navigation"); return; }
@@ -245,6 +249,8 @@ internal sealed partial class Host : Form
               window.smokeChecks = {};
               const prefs = await d.setDesktopPrefs({minimizeToTray:false, globalToggleShortcut:''});
               const test = await d.getDesktopPrefs();
+              const pack = await d.voice('status');
+              window.smokeChecks.voice = !pack.ready && !pack.partial && !!document.getElementById('voice');
               window.smokeChecks.prefs = !prefs.minimizeToTray && !test.minimizeToTray &&
                 test.version.includes('-plus.');
             })()");
@@ -285,7 +291,7 @@ internal sealed partial class Host : Form
                   files: view.files.some(f => f.path === " + Data.Json().Serialize(sample) + @"),
                   overview: typeof view !== 'undefined' && !!view.overview,
                   ready: Boolean(document.getElementById('app') && window.smokeChecks?.prefs &&
-                    typeof view !== 'undefined' && view.overview),
+                    window.smokeChecks.voice && typeof view !== 'undefined' && view.overview),
                   bridge: typeof window.freehandDesktop?.pickFolder === 'function',
                   signedIn: !location.search.includes('token=') })"));
                 if ((!data.Flag("ready") || !data.Flag("files")) && i < 54) continue;

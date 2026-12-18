@@ -148,6 +148,7 @@ internal sealed partial class Host
                 if (closing || owner != service || !service.Trusted(Core.Source)) return;
                 switch (method)
                 {
+                    case "voice": result = await Voice(text); break;
                     case "lastFolder": result = Folder; break;
                     case "focusFolder": await FocusFolder(text); break;
                     case "rememberFolder":
