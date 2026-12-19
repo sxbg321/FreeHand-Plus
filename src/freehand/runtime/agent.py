@@ -85,6 +85,12 @@ NON_RETRYABLE_CODES = {
     "model_not_found", "content_policy_violation",
 }
 USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
+FAILOVER_STATUSES = {0, 408, 429, 500, 502, 503, 504}
+FAILOVER_CODES = {
+    "rate_limit_exceeded", "rate_limit_error", "server_overloaded",
+    "policy_capacity_unavailable", "insufficient_quota", "quota_exceeded",
+    "usage_limit_reached", USAGE_LIMIT_CODE,
+}
 
 def _per_million(inp: float, cached: float, write: float, out: float) -> dict[str, float]:
     return {"input": inp / 1e6, "cached_input": cached / 1e6, "cache_write": write / 1e6, "output": out / 1e6}
@@ -739,6 +745,7 @@ class Agent:
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
+        self._fallback_index = 0                       # index into user-configured fallback_routes for this session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
         self._inbox_lock = threading.Lock()
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
@@ -1238,7 +1245,69 @@ class Agent:
             return f"{host} sent a reply that could not be read{retried}: {detail}"
         return f"{host} answered HTTP {status}: {detail}"
 
+    def _can_failover(self, exc: ModelError) -> bool:
+        if _compaction.overflow(exc) or image_input_error(exc.body):
+            return False
+        return exc.status in FAILOVER_STATUSES or (exc.code or "") in FAILOVER_CODES
+
+    def _try_fallback_route(self, exc: ModelError) -> bool:
+        """Switch to the next user-configured fallback connection after a primary outage or 429 limit."""
+        routes = self.cfg.get("fallback_routes")
+        if not isinstance(routes, list):
+            return False
+        idx = getattr(self, "_fallback_index", 0)
+        while idx < len(routes):
+            route = routes[idx]
+            idx += 1
+            if not isinstance(route, dict):
+                continue
+            target_prov = str(route.get("provider") or _providers.RESPONSES)
+            target_model = str(route.get("model") or "")
+            if not target_model:
+                continue
+            old_prov = self.provider.name
+            if target_prov != old_prov:
+                converted = _providers.convert(self.items, old_prov, target_prov)
+                if converted is None:
+                    continue
+                self.items = converted
+                if hasattr(self.provider, "close"):
+                    self.provider.close()
+                self.provider = _providers.get(target_prov)
+                self.load_prompt()
+                self.request_ends = []
+            prev_model = str(self.cfg.get("model") or "")
+            for key in ("provider", "model", "api_base", "api_key_env", "auth", "gateway",
+                        "request_extra", "context_window", "max_output_tokens", "connection_id"):
+                if key in route:
+                    self.cfg[key] = route[key]
+            self._fallback_index = idx
+            self._ws_off = False
+            try:
+                (self.h / "config.json").write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            name = str(route.get("connection_name") or target_model)
+            reason = f"HTTP {exc.status}" if exc.status else "connection error"
+            message = f"Primary connection failed ({reason}); switched to fallback {name} ({target_model})."
+            self.log(message)
+            self.journal("failover", from_model=prev_model, to_model=target_model,
+                         to_connection=route.get("connection_id") or "", reason=reason)
+            self.observe("transport_fallback", message=message, detail=str(exc)[:1000])
+            return True
+        self._fallback_index = idx
+        return False
+
     def call_model(self) -> dict[str, Any]:
+        while True:
+            try:
+                return self._call_model_once()
+            except ModelError as exc:
+                if self._can_failover(exc) and self._try_fallback_route(exc):
+                    continue
+                raise
+
+    def _call_model_once(self) -> dict[str, Any]:
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")

@@ -276,3 +276,12 @@ dialog.settings .probe-result[data-tone=warn] { color: var(--amber); }
 .guardrail-verdict:empty { display: none; }
 .guardrail-verdict.allowed { color: var(--ok, #1a9e52); font-weight: 500; }
 .guardrail-verdict.blocked { color: var(--danger, #d94141); font-weight: 500; }
+
+/* Quick scene profile pills inside model picker */
+.scene-profile-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 8px;
+  border-bottom: 1px solid var(--line); }
+.scene-profile-bar .sub { font-size: 11px; color: var(--dim); margin-right: 2px; }
+.scene-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--fill); color: var(--text); cursor: pointer; }
+.scene-pill:hover { border-color: var(--accent); }
+.scene-pill.on { border-color: var(--accent); color: var(--accent); font-weight: 500; }

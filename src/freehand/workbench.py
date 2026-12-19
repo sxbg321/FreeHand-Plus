@@ -224,7 +224,8 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
-            "context_window", "max_output_tokens", "model_options", "service_tier", "windows_shell"}
+            "context_window", "max_output_tokens", "model_options", "service_tier", "windows_shell",
+            "fallback_connection_id"}
 
 
 def validate_advanced(values: dict) -> None:
@@ -285,6 +286,9 @@ def validate_advanced(values: dict) -> None:
             require(type(value) is bool, f"{key} must be true or false.")
         elif key == "windows_shell":
             require(value in ("auto", "powershell", "bash"), "windows_shell must be auto, powershell or bash.")
+        elif key == "fallback_connection_id":
+            require(isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value)),
+                    "Invalid fallback connection ID.")
         else:
             require(isinstance(value, str) and len(value) <= 1000, f"Invalid {key}.")
 
@@ -352,6 +356,9 @@ class Workbench:
         if action == "connections":
             from freehand import connections
             return connections.overview()
+        if action == "scene-profiles":
+            from freehand import connections
+            return connections.list_profiles()
         if action == "state":
             return workbench_state.read()
         if action == "health":
@@ -593,7 +600,7 @@ class Workbench:
             from freehand.model_probe import probe
             return probe(data)
         if action in ("connection", "connection-models", "connection-discover",
-                      "connections-export", "connections-import"):
+                      "connections-export", "connections-import", "scene-profile"):
             from freehand import connections
             if action == "connection-discover":
                 return connections.discover_openai(data)
@@ -603,6 +610,8 @@ class Workbench:
                 return connections.export_bundle(data)
             if action == "connections-import":
                 return connections.import_bundle(data)
+            if action == "scene-profile":
+                return connections.mutate_profile(data)
             return connections.mutate(data)
         if action == "limits-install":           # minutes of npm: not under the lock the other actions share
             require(data.get("confirm") is True, "Confirm the installation first.")

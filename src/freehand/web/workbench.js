@@ -1722,8 +1722,129 @@
             nodes.push(sheet);
           }
           for (const p of data.items) nodes.push(...row(p, p.id === data.active));
+          nodes.push(...sceneProfilesSection());
         }
         body.replaceChildren(...nodes);
+      };
+      const sceneProfilesSection = () => {
+        const sp = data.scene_profiles || { items: [], active: "", templates: [] };
+        const out = [];
+        out.push(heading(tr("Scene profiles", "场景配置档"),
+          button(tr("Templates", "场景模板"), () => {
+            modelsView.sceneTpl = !modelsView.sceneTpl;
+            modelsView.editProfile = null;
+            draw();
+          }),
+          button(tr("New profile", "新建配置档"), () => {
+            modelsView.sceneTpl = false;
+            modelsView.editProfile = {
+              id: "", name: "", tag: "custom", description: "",
+              connection_id: data.active || data.items[0]?.id || "", model: "",
+              reasoning_effort: "", fallback_connection_id: "",
+            };
+            draw();
+          }, "ink")));
+        if (modelsView.sceneTpl) {
+          const grid = el("div", "preset-grid");
+          for (const tpl of sp.templates || []) {
+            const c = el("div", "card preset-card");
+            const w = el("div", "what");
+            w.append(el("b", "", tr(tpl.name, tpl.name_zh)),
+              el("span", "", tr(tpl.description, tpl.description_zh)));
+            c.append(w, button(tr("Create", "套用"), () => {
+              modelsView.sceneTpl = false;
+              modelsView.editProfile = {
+                id: "", name: tr(tpl.name, tpl.name_zh), tag: tpl.tag,
+                description: tr(tpl.description, tpl.description_zh),
+                connection_id: data.active || data.items[0]?.id || "", model: "",
+                reasoning_effort: tpl.reasoning_effort || "", fallback_connection_id: "",
+              };
+              draw();
+            }));
+            grid.append(c);
+          }
+          const box = el("div", "settings-block transfer-sheet");
+          box.append(heading(tr("Scene templates", "场景配置档模板"),
+            button(tr("Close", "关闭"), () => { modelsView.sceneTpl = false; draw(); }, "quiet-btn")), grid);
+          out.push(box);
+        }
+        if (modelsView.editProfile) {
+          const ep = modelsView.editProfile;
+          const form = el("div", "settings-block transfer-sheet");
+          const pName = textBox(ep.name, "text", tr("e.g. Daily Economy", "如：省钱日常"));
+          const pDesc = textBox(ep.description || "", "text", tr("Short note", "用途说明"));
+          const connSel = select(data.items.map((c) => [c.id, c.name]), ep.connection_id || data.active || "");
+          const pModel = textBox(ep.model || "", "text",
+            tr("Optional model ID override", "可选：覆盖模型 ID（留空用连接默认）"));
+          const pEffort = select([["", tr("Default", "默认")], ["low", tr("Low", "低")],
+            ["medium", tr("Medium", "中")], ["high", tr("High", "高")]], ep.reasoning_effort || "");
+          const fbSel = select([["", tr("None", "无备用容灾")], ...data.items.map((c) => [c.id, c.name])],
+            ep.fallback_connection_id || "");
+          form.append(
+            heading(ep.id ? tr("Edit scene profile", "编辑场景配置档") : tr("New scene profile", "新建场景配置档"),
+              button(tr("Close", "关闭"), () => { modelsView.editProfile = null; draw(); }, "quiet-btn")),
+            card(tr("Name", "名称"), "", pName),
+            card(tr("Description", "说明"), "", pDesc),
+            card(tr("Primary connection", "主连接"), "", connSel),
+            card(tr("Model override", "指定模型"), "", pModel),
+            card(tr("Reasoning effort", "思考强度"), "", pEffort),
+            card(tr("Fallback connection", "备用容灾连接"),
+              tr("Optional backup when primary hits 429/5xx or timeout.", "主连接遇到 429/5xx 或超时时自动切换。"), fbSel),
+            actions("", button(tr("Cancel", "取消"), () => { modelsView.editProfile = null; draw(); }),
+              button(tr("Save profile", "保存配置档"), async () => {
+                await post("scene-profile", {
+                  operation: "save", id: ep.id, name: pName.value, tag: ep.tag || "custom",
+                  description: pDesc.value, connection_id: connSel.value, model: pModel.value,
+                  reasoning_effort: pEffort.value,
+                  fallback_connection_id: fbSel.value === connSel.value ? "" : fbSel.value,
+                });
+                modelsView.editProfile = null;
+                data = await request("connections");
+                if (active(body)) draw();
+                toast(tr("Scene profile saved", "场景配置档已保存"));
+              }, "ink")),
+          );
+          out.push(form);
+        }
+        if (!sp.items.length) {
+          out.push(el("div", "card empty", tr(
+            "Bind connections + models + fallbacks into 1-click scene profiles (e.g. Daily Economy, Deep Refactor).",
+            "将连接、模型与备用容灾绑定为一键场景档（如省钱日常、深度重构、看图调试、纯离线本地）。")));
+        } else {
+          for (const item of sp.items) {
+            const isCur = sp.active === item.id;
+            const detail = [item.connection_name, item.model,
+              item.reasoning_effort ? `${tr("effort", "强度")}:${item.reasoning_effort}` : "",
+              item.fallback_name ? `${tr("fallback", "容灾")}→${item.fallback_name}` : ""]
+              .filter(Boolean).join(" · ");
+            const controls = [];
+            if (isCur) {
+              const badge = el("span", "mcp-badge http", tr("Active", "当前"));
+              controls.push(badge);
+            }
+            controls.push(button(tr("Switch", "切换"), async () => {
+              const res = await post("scene-profile", { operation: "apply", id: item.id });
+              await loadOverview();
+              if (!view.session) { view.models = null; drawModel(); }
+              data = await request("connections");
+              if (active(body)) draw();
+              toast(tr(`Switched to ${res.applied} (${res.model})`, `已切换场景档：${res.applied}（${res.model}）`));
+            }, isCur ? "" : "ink"));
+            controls.push(button(tr("Edit", "编辑"), () => {
+              modelsView.sceneTpl = false;
+              modelsView.editProfile = { ...item };
+              draw();
+            }));
+            controls.push(button(tr("Remove…", "移除…"), async () => {
+              await post("scene-profile", { operation: "delete", id: item.id });
+              data = await request("connections");
+              if (active(body)) draw();
+              toast(tr("Scene profile removed", "已移除场景配置档"));
+            }, "danger"));
+            out.push(card(item.name, detail || item.description, ...controls));
+          }
+        }
+        return out;
       };
       const row = (p, isDefault) => {
         const open = modelsView.open === p.id;
@@ -2059,6 +2180,18 @@
           await save(p, { reasoning_effort: v || null });
           toast(tr("Saved", "已保存"));
         }))));
+        const others = data.items.filter((o) => o.id !== p.id);
+        const fbNow = p.config.fallback_connection_id || "";
+        const fbSel = select([["", tr("None (no auto-failover)", "无（不自动容灾）")],
+          ...others.map((o) => [o.id, o.name])], fbNow, guard(async (v) => {
+          await save(p, { fallback_connection_id: v || null });
+          toast(v ? tr("Fallback connection saved", "备用容灾连接已保存")
+            : tr("Fallback connection cleared", "已清除备用容灾连接"));
+        }));
+        fbSel.setAttribute("aria-label", tr("Fallback connection", "备用容灾连接"));
+        rows.push(sub(tr("Fallback connection", "备用容灾连接"),
+          tr("Automatically fail over on 429 rate limits, 5xx errors or network timeouts.",
+            "主连接遇到 429 限流、5xx 故障或超时时自动切换到备用连接，用量按实际模型统计。"), fbSel));
         const more = el("div", "card conn-sub conn-links");
         const advanced = button(tr("Advanced settings", "高级设置"), () => {
           modelsView.advanced = p.id; panels.models(body, sid, options);

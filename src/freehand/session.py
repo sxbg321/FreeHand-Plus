@@ -43,7 +43,7 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
                  "context_window", "max_output_tokens", "model_options", "model_catalog", "service_tier",
-                 "windows_shell")
+                 "windows_shell", "fallback_connection_id")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "model_options", "model_catalog", "service_tier")
@@ -231,7 +231,7 @@ def write_settings(data: dict[str, Any]) -> None:
     _atomic_write_json(settings_path(), data)
 
 
-CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", *PROVIDER_SETTINGS)
+CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", "fallback_connection_id", *PROVIDER_SETTINGS)
 
 
 def sync_connection(data: dict[str, Any]) -> None:
@@ -533,6 +533,52 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
     return modelmetadata.clean(metadata)
 
 
+def _resolve_fallback_routes(settings: dict[str, Any], start_cid: str) -> list[dict[str, Any]]:
+    """Resolve explicit user-configured fallback connection chain (cycle-safe, max 3 hops, no secret values)."""
+    profiles = settings.get("connections")
+    if not isinstance(profiles, dict):
+        return []
+    visited: set[str] = {start_cid}
+    routes: list[dict[str, Any]] = []
+    cur_cfg: dict[str, Any] = (profiles.get(start_cid) or {}).get("config") if start_cid in profiles else settings
+    for _ in range(3):
+        if not isinstance(cur_cfg, dict):
+            break
+        fb_id = cur_cfg.get("fallback_connection_id")
+        if not isinstance(fb_id, str) or not fb_id or fb_id in visited or fb_id not in profiles:
+            break
+        visited.add(fb_id)
+        entry = profiles.get(fb_id)
+        if not isinstance(entry, dict) or not isinstance(entry.get("config"), dict):
+            break
+        fc = entry["config"]
+        prov_name = str(fc.get("provider") or providers.RESPONSES)
+        prov = providers.get(prov_name)
+        model = str(fc.get("model") or DEFAULT_MODELS.get(prov_name) or "")
+        if not model:
+            cur_cfg = fc
+            continue
+        route: dict[str, Any] = {
+            "connection_id": fb_id,
+            "connection_name": str(entry.get("name") or fb_id),
+            "provider": prov_name,
+            "model": model,
+            "api_base": fc.get("api_base") or prov.api_base,
+            "api_key_env": fc.get("api_key_env") or prov.api_key_env,
+            "auth": fc.get("auth") or "auto",
+            "gateway": fc.get("gateway"),
+            "request_extra": fc.get("request_extra"),
+            "context_window": fc.get("context_window") or context_window(model),
+            "max_output_tokens": fc.get("max_output_tokens"),
+        }
+        gw = fc.get("gateway")
+        if isinstance(gw, dict) and gw.get("api_base"):
+            route.update(gateway_route(model, gw))
+        routes.append(route)
+        cur_cfg = fc
+    return routes
+
+
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
     settings = load_settings()
@@ -562,6 +608,9 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.setdefault("progress_updates", True)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
+    routes = _resolve_fallback_routes(settings, config["connection_id"])
+    if routes:
+        config["fallback_routes"] = routes
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
                                 ("reasoning_effort", "context_window", "max_output_tokens",
                                  "request_extra", "service_tier")}

@@ -180,7 +180,8 @@ def overview() -> dict:
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
     ]
-    return {"active": data["active_connection"], "items": items, "presets": presets}
+    return {"active": data["active_connection"], "items": items, "presets": presets,
+            "scene_profiles": list_profiles(data)}
 
 
 def validate(config: Any) -> dict:
@@ -218,6 +219,10 @@ def validate(config: Any) -> dict:
         require(isinstance(catalog, dict) and len(catalog) <= 1000, "Invalid model catalog.")
         config["model_catalog"] = {name: catalog_entry(catalog[name]) for name in clean_models(list(catalog))
                                    if name in catalog}
+    if "fallback_connection_id" in config:
+        fb = config["fallback_connection_id"]
+        require(isinstance(fb, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", fb)),
+                "Invalid fallback connection ID.")
     return config
 
 
@@ -435,6 +440,20 @@ def mutate(request: dict) -> dict:
                         "Choose a default model before using this connection for new conversations.")
             require(cid or len(profiles) < 100, "At most 100 connections may be saved.")
             cid = cid or uuid.uuid4().hex[:12]
+            fb_id = config.get("fallback_connection_id")
+            if fb_id:
+                require(fb_id != cid, "A connection cannot use itself as its own fallback.")
+                require(fb_id in profiles, "Selected fallback connection was not found.", 404)
+                # Detect cycles (e.g. A -> B -> A) before saving.
+                seen_chain = {cid, fb_id}
+                cur = fb_id
+                while cur in profiles:
+                    nxt = profiles[cur].get("config", {}).get("fallback_connection_id")
+                    if not nxt:
+                        break
+                    require(nxt not in seen_chain, "Fallback connections cannot form a loop.")
+                    seen_chain.add(nxt)
+                    cur = nxt
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
@@ -489,6 +508,15 @@ def mutate(request: dict) -> dict:
                     "Choose another default connection before deleting this one.", 409)
             require(request.get("confirm") is True, "Confirm connection removal.")
             del profiles[cid]
+            if data.get("fallback_connection_id") == cid:
+                data.pop("fallback_connection_id", None)
+            for other in profiles.values():
+                if isinstance(other.get("config"), dict) and other["config"].get("fallback_connection_id") == cid:
+                    other["config"].pop("fallback_connection_id", None)
+            if isinstance(data.get("scene_profiles"), list):
+                for sp in data["scene_profiles"]:
+                    if isinstance(sp, dict) and sp.get("fallback_connection_id") == cid:
+                        sp.pop("fallback_connection_id", None)
         # Removing a connection never removes a shared key or changes existing sessions.
         try:
             session.write_settings(data)
@@ -745,3 +773,169 @@ def discovery_error(exc: Exception) -> tuple[str, str]:
         return "network", "Could not reach the service. Check the address, network and TLS certificates."
     return "unknown", ("Could not load models. This service may not support model discovery; "
                        "a model ID can still be entered manually.")
+
+
+SCENE_TEMPLATES: list[dict[str, str]] = [
+    {
+        "id": "economy",
+        "tag": "economy",
+        "name": "Daily Economy",
+        "name_zh": "省钱日常",
+        "description": "Fast, low-cost model for everyday questions, scripts and quick edits.",
+        "description_zh": "轻量高性价比模型，适合日常问答、脚本和快速修改。",
+        "reasoning_effort": "low",
+    },
+    {
+        "id": "deep-code",
+        "tag": "deep",
+        "name": "Deep Refactor",
+        "name_zh": "深度重构",
+        "description": "High-reasoning model for complex debugging, architecture and refactoring.",
+        "description_zh": "强推理模型配高推理强度，适合复杂排错、架构设计与大型重构。",
+        "reasoning_effort": "high",
+    },
+    {
+        "id": "vision",
+        "tag": "vision",
+        "name": "Vision & UI Debug",
+        "name_zh": "看图调试",
+        "description": "Vision-capable model for screenshots, UI layout review and visual bugs.",
+        "description_zh": "支持识图的视觉模型，适合截图排错、报错弹窗识别与前端界面调整。",
+        "reasoning_effort": "medium",
+    },
+    {
+        "id": "local-offline",
+        "tag": "local",
+        "name": "Offline Local",
+        "name_zh": "纯离线本地",
+        "description": "Ollama or LM Studio local endpoint so code never leaves your computer.",
+        "description_zh": "Ollama / LM Studio 本地模型，断网可用且代码不出本机。",
+        "reasoning_effort": "",
+    },
+]
+MAX_SCENE_PROFILES = 20
+
+
+def list_profiles(data: dict | None = None) -> dict:
+    """Return user-managed scene profiles enriched with resolved connection names."""
+    settings = data if isinstance(data, dict) else materialize(session.read_settings())
+    conns = settings.get("connections") if isinstance(settings.get("connections"), dict) else {}
+    raw = settings.get("scene_profiles")
+    items = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or not entry.get("id") or not entry.get("name"):
+            continue
+        cid = str(entry.get("connection_id") or "")
+        fb_id = str(entry.get("fallback_connection_id") or "")
+        conn = conns.get(cid)
+        fb = conns.get(fb_id) if fb_id else None
+        items.append({
+            "id": str(entry["id"]),
+            "name": str(entry["name"]),
+            "tag": str(entry.get("tag") or "custom"),
+            "description": str(entry.get("description") or ""),
+            "connection_id": cid,
+            "connection_name": conn["name"] if isinstance(conn, dict) else "",
+            "model": str(entry.get("model") or (conn["config"].get("model") if isinstance(conn, dict) else "") or ""),
+            "reasoning_effort": str(entry.get("reasoning_effort") or ""),
+            "fallback_connection_id": fb_id if fb else "",
+            "fallback_name": fb["name"] if isinstance(fb, dict) else "",
+            "ready": bool(isinstance(conn, dict) and credential(conn["config"]).get("ready")),
+        })
+    return {
+        "items": items[:MAX_SCENE_PROFILES],
+        "active": str(settings.get("active_scene_profile") or ""),
+        "templates": SCENE_TEMPLATES,
+    }
+
+
+def mutate_profile(request: dict) -> dict:
+    """Create, update, delete, or explicitly apply a Scene Profile."""
+    require(isinstance(request, dict), "Invalid scene profile request.")
+    op = str(request.get("operation") or "save")
+    require(op in ("save", "delete", "apply"), "Unknown scene profile operation.")
+    with session._settings_lock():
+        data = materialize(session.read_settings())
+        conns = data["connections"]
+        raw = data.get("scene_profiles")
+        profiles: list[dict[str, Any]] = (
+            [deepcopy(x) for x in raw if isinstance(x, dict)] if isinstance(raw, list) else []
+        )
+
+        if op == "delete":
+            pid = str(request.get("id") or "")
+            before = len(profiles)
+            profiles = [p for p in profiles if p.get("id") != pid]
+            require(len(profiles) < before, "Scene profile not found.", 404)
+            if data.get("active_scene_profile") == pid:
+                data.pop("active_scene_profile", None)
+            data["scene_profiles"] = profiles
+            session.write_settings(data)
+            return list_profiles(data)
+
+        if op == "apply":
+            pid = str(request.get("id") or "")
+            target = next((p for p in profiles if p.get("id") == pid), None)
+            require(target is not None, "Scene profile not found.", 404)
+            cid = str(target.get("connection_id") or "")
+            require(cid in conns, "The connection linked to this profile no longer exists.", 404)
+            cfg = deepcopy(conns[cid]["config"])
+            model = str(target.get("model") or "").strip()
+            if model:
+                cfg["model"] = model
+            effort = str(target.get("reasoning_effort") or "").strip()
+            if effort:
+                cfg["reasoning_effort"] = effort
+            fb_id = str(target.get("fallback_connection_id") or "").strip()
+            if fb_id and fb_id != cid and fb_id in conns:
+                cfg["fallback_connection_id"] = fb_id
+            elif "fallback_connection_id" in target and not fb_id:
+                cfg.pop("fallback_connection_id", None)
+            require(cfg.get("model") or session.DEFAULT_MODELS.get(cfg.get("provider") or providers.RESPONSES),
+                    "Set a model on this profile or connection before activating it.")
+            conns[cid]["config"] = cfg
+            activate(data, cid)
+            data["active_scene_profile"] = pid
+            session.write_settings(data)
+            return {
+                "ok": True,
+                "applied": target["name"],
+                "connection_id": cid,
+                "model": data.get("model") or "",
+                "reasoning_effort": data.get("reasoning_effort") or "",
+                **list_profiles(data),
+            }
+
+        # save
+        name = str(request.get("name") or "").strip()
+        require(0 < len(name) <= 60, "Profile name must be 1 to 60 characters.")
+        cid = str(request.get("connection_id") or "").strip()
+        require(cid in conns, "Choose a saved connection for this scene profile.", 404)
+        fb_id = str(request.get("fallback_connection_id") or "").strip()
+        if fb_id:
+            require(fb_id != cid, "Fallback connection must be different from the primary connection.")
+            require(fb_id in conns, "Selected fallback connection was not found.", 404)
+        model = str(request.get("model") or "").strip()[:200]
+        effort = str(request.get("reasoning_effort") or "").strip()[:32]
+        tag = str(request.get("tag") or "custom").strip()[:24]
+        desc = str(request.get("description") or "").strip()[:200]
+        pid = str(request.get("id") or "").strip() or uuid.uuid4().hex[:8]
+        entry = {
+            "id": pid,
+            "name": name,
+            "tag": tag,
+            "description": desc,
+            "connection_id": cid,
+            "model": model,
+            "reasoning_effort": effort,
+            "fallback_connection_id": fb_id,
+        }
+        idx = next((i for i, p in enumerate(profiles) if p.get("id") == pid), None)
+        if idx is not None:
+            profiles[idx] = entry
+        else:
+            require(len(profiles) < MAX_SCENE_PROFILES, f"At most {MAX_SCENE_PROFILES} scene profiles are supported.")
+            profiles.append(entry)
+        data["scene_profiles"] = profiles
+        session.write_settings(data)
+        return list_profiles(data)

@@ -4858,6 +4858,31 @@ function pickModelAndEffort() {
         return;
       }
       if (!current()) return;
+      const sceneItems = overview.scene_profiles?.items || [];
+      if (sceneItems.length) {
+        const bar = el("div", "scene-profile-bar");
+        const zh = document.documentElement.lang === "zh-CN";
+        bar.append(el("span", "sub", zh ? "场景档" : "Scenes"));
+        for (const sp of sceneItems) {
+          const btn = el("button", sp.id === overview.scene_profiles?.active ? "scene-pill on" : "scene-pill",
+            sp.name);
+          btn.type = "button";
+          btn.title = [sp.connection_name, sp.model, sp.fallback_name ? `→ ${sp.fallback_name}` : ""]
+            .filter(Boolean).join(" · ");
+          btn.addEventListener("click", guard(async () => {
+            closeMenus();
+            const res = await api("/api/workbench/scene-profile", { operation: "apply", id: sp.id });
+            const latest = await loadOverview();
+            if (res.model) chooseNext("model", res.model, latest.models_scope);
+            if (res.reasoning_effort) chooseNext("reasoning_effort", res.reasoning_effort);
+            toast(zh ? `已切换场景档：${res.applied}（${res.model}）` : `Switched to ${res.applied} (${res.model})`);
+            input.focus();
+          }));
+          bar.append(btn);
+        }
+        pop.insertBefore(bar, list);
+        place();
+      }
       // Every overview item is a real connection (Settings' "Your connections" lists them all, the legacy
       // "current" profile included); only the active one is already the default list above.
       const others = (overview.items || []).filter((item) => item.id !== overview.active);
