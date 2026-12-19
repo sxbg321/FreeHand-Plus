@@ -128,6 +128,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.preview.outputs.artifact }}
@@ -135,6 +138,7 @@ jobs:
       - name: Create or update GitHub Pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           UPSTREAM_TAG: ${{ needs.preview.outputs.tag }}
           UPSTREAM_SHA: ${{ needs.preview.outputs.sha }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -144,12 +148,13 @@ jobs:
             "$UPSTREAM_TAG" "${UPSTREAM_SHA:0:12}" "$UPSTREAM_TAG" "$RUN_URL")"
           shopt -s nullglob
           assets=(preview-output/FreeHand-Plus-*-preview-win-x64.zip preview-output/SHA256SUMS.txt)
-          test "${#assets[@]}" -eq 2 || { echo "Expected preview ZIP and SHA256SUMS.txt"; exit 1; }
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
-            gh release edit "$TAG" --notes "$NOTES" --prerelease
+          test "${#assets[@]}" -eq 2 || { ls -la preview-output; echo "Expected preview ZIP and SHA256SUMS.txt"; exit 1; }
+          if gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" -R "$GH_REPO" --clobber
+            gh release edit "$TAG" -R "$GH_REPO" --notes "$NOTES" --prerelease
           else
             gh release create "$TAG" "${assets[@]}" \
+              -R "$GH_REPO" \
               --target "$GITHUB_SHA" \
               --title "FreeHand Plus · Upstream Preview ${UPSTREAM_TAG} (WebView2)" \
               --notes "$NOTES" \

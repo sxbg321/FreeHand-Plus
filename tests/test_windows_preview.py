@@ -97,3 +97,11 @@ def test_package_checks_extracted_files_and_hashes_archive(monkeypatch, tmp_path
         assert zip_file.read("FreeHand Plus/windows-source.patch") == b"test source\n"
         info = zip_file.read("FreeHand Plus/build-info.json")
         assert b"/actions/runs/42" in info and b'"webview2"' in info
+
+
+def test_preview_workflow_publish_job_targets_repository_explicitly():
+    workflow = (SCRIPT.parents[1] / "workflows/windows-preview.yml").read_text(encoding="utf-8")
+    assert "GH_REPO: ${{ github.repository }}" in workflow
+    assert 'gh release create "$TAG" "${assets[@]}"' in workflow
+    assert '-R "$GH_REPO"' in workflow
+    assert "--prerelease" in workflow
