@@ -11,6 +11,10 @@ const el = (tag, cls, text) => {
 };
 const ICONS = {
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6",
+  crosshair: "M12 3v4M12 17v4M3 12h4M17 12h4M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10",
+  bug: "M8 7a4 4 0 0 1 8 0v1h-8zM6 10h12v5a6 6 0 0 1-12 0zM4 12h2M18 12h2M5 17l2-1M19 17l-2-1M9 4L7 2M15 4l2-2",
+  camera: "M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"
+    + "M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",

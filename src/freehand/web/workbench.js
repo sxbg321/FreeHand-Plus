@@ -843,48 +843,185 @@
       address.setAttribute("aria-label", tr("Development server URL", "开发服务器地址"));
       const stage = el("div", "preview-stage");
       const problem = el("p", "preview-problem");
-      // a page as wide as the panel, or as a phone is
+      const errorsBox = el("div", "preview-errors-panel");
+      errorsBox.hidden = true;
       let phone = recall("freehand.previewPhone", false);
+      let inspectSession = null, picking = false, errorsOpen = false;
+      const capturedErrors = [];
+
+      const insertDraftSnippet = (snippet) => {
+        const cur = input.value || "";
+        const sep = cur && !cur.endsWith("\n") ? "\n\n" : "";
+        const next = cur + sep + snippet + "\n";
+        setInput(next, next.length);
+        grow();
+        input.focus();
+      };
+      const formatError = (err) => {
+        const tag = { console: "console.error", runtime: "Runtime Error",
+          promise: "Unhandled Rejection", network: "Network Error" }[err.kind] || err.kind;
+        return `[Preview ${tag} · ${err.url || "/"}]\n${err.message}`
+          + (err.detail && err.detail !== err.message ? `\n${err.detail}` : "");
+      };
+      const formatElement = (info) => {
+        const zh = document.documentElement.lang === "zh-CN";
+        const cls = (info.classes || []).length ? `.${info.classes.join(".")}` : "";
+        const head = zh ? `[页面元素 · ${info.url || "/"} · ${info.viewport || ""}]`
+          : `[Page Element · ${info.url || "/"} · ${info.viewport || ""}]`;
+        const lines = [
+          head,
+          `- ${zh ? "选择器" : "Selector"}: \`${info.selector || info.tag}\``,
+          `- ${zh ? "标签" : "Element"}: \`<${info.tag}${info.id ? `#${info.id}` : ""}${cls}>\``
+            + (info.text ? ` · "${info.text}"` : ""),
+        ];
+        if (info.rect) {
+          lines.push(`- ${zh ? "尺寸位置" : "Box"}: ${info.rect.w}×${info.rect.h}px @ (${info.rect.x}, ${info.rect.y})`);
+        }
+        if (info.styles) lines.push(`- ${zh ? "计算样式" : "Styles"}: ${info.styles}`);
+        return lines.join("\n");
+      };
+
+      const errBtn = el("button", "icon preview-errors-btn");
+      errBtn.type = "button";
+      const errCount = el("span", "preview-err-count", "0");
+      errBtn.append(icon("bug"), errCount);
+      errBtn.title = tr("Console & network errors from preview", "预览页控制台与网络报错");
+      errBtn.setAttribute("aria-label", errBtn.title);
+      const drawErrors = () => {
+        errCount.textContent = String(capturedErrors.length);
+        errBtn.classList.toggle("has-errors", capturedErrors.length > 0);
+        errBtn.setAttribute("aria-pressed", String(errorsOpen));
+        errorsBox.hidden = !errorsOpen;
+        if (!errorsOpen) return;
+        const head = el("div", "preview-errors-head");
+        head.append(el("b", "", tr(`Preview errors (${capturedErrors.length})`,
+          `预览页报错（${capturedErrors.length}）`)));
+        if (capturedErrors.length) {
+          head.append(
+            button(tr("Insert all to draft", "全部带入草稿"), () => {
+              insertDraftSnippet(capturedErrors.map(formatError).join("\n\n"));
+              toast(tr("Errors inserted into draft", "已将全部报错填入草稿"));
+            }, "ink"),
+            button(tr("Clear", "清空"), () => { capturedErrors.length = 0; drawErrors(); }, "quiet-btn"),
+          );
+        }
+        const rows = capturedErrors.length
+          ? capturedErrors.slice().reverse().map((err) => {
+            const r = el("div", "preview-error-row");
+            const info = el("div", "preview-error-text");
+            info.append(el("span", "mcp-badge", err.kind), el("code", "", err.message));
+            if (err.detail && err.detail !== err.message) {
+              info.append(el("small", "", err.detail.slice(0, 220)));
+            }
+            r.append(info, button(tr("To draft", "入稿"), () => {
+              insertDraftSnippet(formatError(err));
+              toast(tr("Error inserted into draft", "已将报错填入草稿"));
+            }));
+            return r;
+          })
+          : [el("p", "lede", tr("No console, runtime, or failed-fetch errors captured yet.",
+            "暂未捕获到控制台报错、脚本异常或失败的网络请求。"))];
+        errorsBox.replaceChildren(head, ...rows);
+      };
+      errBtn.addEventListener("click", () => { errorsOpen = !errorsOpen; drawErrors(); });
+
+      const setPick = (on) => {
+        picking = Boolean(on);
+        pickBtn.setAttribute("aria-pressed", String(picking));
+        pickBtn.classList.toggle("on", picking);
+        if (inspectSession && frame.contentWindow) {
+          frame.contentWindow.postMessage({
+            source: "freehand-preview-host", token: inspectSession.token, command: "pick", active: picking,
+          }, inspectSession.proxy_origin);
+        }
+      };
+      const pickBtn = tool("crosshair", tr("Pick element to draft", "拾取页面元素填入草稿"), async () => {
+        if (!inspectSession) await connect();
+        if (!inspectSession) {
+          toast(tr("Element picker works on local HTTP dev servers.", "元素拾取仅支持本地 HTTP 开发服务器。"));
+          return;
+        }
+        setPick(!picking);
+        if (picking) toast(tr("Click any element in the preview (Esc cancels)", "请点击预览页中的任意元素（Esc 取消）"));
+      }, "toggle");
+
+      const onPreviewMessage = (event) => {
+        if (!active(body)) { window.removeEventListener("message", onPreviewMessage); return; }
+        if (!inspectSession || event.origin !== inspectSession.proxy_origin) return;
+        const d = event.data;
+        if (!d || d.source !== "freehand-preview-inspector" || d.token !== inspectSession.token) return;
+        if (d.type === "picked" && d.element) {
+          setPick(false);
+          insertDraftSnippet(formatElement(d.element));
+          toast(tr("Element context inserted into draft", "已将页面元素上下文填入草稿"));
+        } else if (d.type === "pick_cancelled") {
+          setPick(false);
+        } else if (d.type === "error") {
+          capturedErrors.push(d);
+          if (capturedErrors.length > 50) capturedErrors.shift();
+          drawErrors();
+        }
+      };
+      window.addEventListener("message", onPreviewMessage);
+
       const fit = () => {
         stage.classList.toggle("phone", phone);
         for (const [node, on] of [[wide, !phone], [narrow, phone]]) node.setAttribute("aria-pressed", String(on));
       };
-      const load = () => {
+      const load = async () => {
         const typed = address.value.trim() || "localhost:3000";
         const u = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
         if (!["http:", "https:"].includes(u.protocol) || !["127.0.0.1", "localhost"].includes(u.hostname)
           || !u.port || u.username || u.password || u.port === location.port) throw new Error("Use a different local "
             + "development port, not Freehand's own service. Example: http://localhost:3000");
         address.value = typed;
+        saved[sid] = typed; keep("freehand.previewURLs", saved);
+        capturedErrors.length = 0;
+        setPick(false);
+        drawErrors();
+        if (u.protocol === "http:") {
+          try {
+            inspectSession = await api("/api/workbench/preview-inspect", { url: u.href });
+            frame.src = inspectSession.proxy_url;
+            stage.replaceChildren(frame);
+            problem.textContent = tr("Inspector active: pick elements or capture console/fetch errors into draft.",
+              "拾取器已就绪：可点击准星拾取页面元素，报错会自动归集并支持一键填入草稿。");
+            return;
+          } catch { inspectSession = null; }
+        }
+        inspectSession = null;
         // Cookies are host-scoped, not port-scoped. Never disclose this app's cookie to a development server.
         u.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
         frame.src = u.href;
-        saved[sid] = typed; keep("freehand.previewURLs", saved);
         stage.replaceChildren(frame);
         problem.textContent = tr("A blank page? The server may refuse to be framed: open it in your browser.",
           "页面空白？服务器可能禁止嵌入，请在浏览器中打开。");
       };
-      const connect = () => { try { load(); } catch (error) { problem.textContent = error.message; } };
+      const connect = async () => { try { await load(); } catch (error) { problem.textContent = error.message; } };
       const form = el("form", "preview-bar");
       const wide = tool("monitor", tr("As wide as the panel", "与面板同宽"), () => { phone = false;
         keep("freehand.previewPhone", false); fit(); }, "toggle");
       const narrow = tool("phone", tr("As wide as a phone", "手机宽度"), () => { phone = true;
         keep("freehand.previewPhone", true); fit(); }, "toggle");
       const devices = el("span", "preview-devices");
-      devices.append(wide, narrow);
+      devices.append(pickBtn, errBtn, wide, narrow);
       form.append(tool("refresh", tr("Load again", "重新加载"), connect), address, devices,
-        tool("external", tr("Open in your browser", "在浏览器中打开"), () => {
-          connect(); if (frame.src) window.open(frame.src, "_blank", "noopener,noreferrer");
+        tool("external", tr("Open in your browser", "在浏览器中打开"), async () => {
+          await connect();
+          const raw = address.value.trim() || "localhost:3000";
+          const target = /^[a-z]+:\/\//i.test(raw) ? raw : `http://${raw}`;
+          window.open(target, "_blank", "noopener,noreferrer");
         }));
-      form.addEventListener("submit", (event) => { event.preventDefault(); connect(); });
+      form.addEventListener("submit", (event) => { event.preventDefault(); void connect(); });
       const terminal = button(tr("Open a terminal", "打开终端"), () => window.freehandPanels?.terminal.show());
       const go = button(tr("Open", "打开"), connect, "ink");
       stage.append(panelEmpty("globe", tr("Preview a local site", "预览本地网站"), tr("Start your dev server in a "
         + "terminal, then type its address above. Only addresses on this computer open here.", "先在终端里启动开发"
         + "服务器，再在上方输入它的地址。这里只能打开本机地址。"), terminal, go));
       fit();
-      body.replaceChildren(form, stage, problem);
-      if (saved[sid]) connect();
+      drawErrors();
+      body.replaceChildren(form, errorsBox, stage, problem);
+      if (saved[sid]) void connect();
     },
     async tasks(body) {
       // Cards are kept by conversation and changed in place as the list is fetched again, so a clock keeps

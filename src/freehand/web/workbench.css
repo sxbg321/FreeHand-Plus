@@ -285,3 +285,18 @@ dialog.settings .probe-result[data-tone=warn] { color: var(--amber); }
   background: var(--fill); color: var(--text); cursor: pointer; }
 .scene-pill:hover { border-color: var(--accent); }
 .scene-pill.on { border-color: var(--accent); color: var(--accent); font-weight: 500; }
+
+/* Preview inspector & captured console errors */
+.preview-errors-btn { width: auto !important; padding: 0 6px !important; gap: 3px; font-size: 11px; }
+.preview-errors-btn .preview-err-count { font-variant-numeric: tabular-nums; }
+.preview-errors-btn.has-errors { color: var(--danger, #d94141) !important; }
+.preview-errors-panel { border-bottom: 1px solid var(--line); background: var(--fill); padding: 8px 10px;
+  max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.preview-errors-panel[hidden] { display: none; }
+.preview-errors-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.preview-errors-head b { margin-right: auto; }
+.preview-error-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.preview-error-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.preview-error-text code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--danger, #d94141); }
+.preview-error-text small { color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }

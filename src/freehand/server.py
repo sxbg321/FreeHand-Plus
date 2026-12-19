@@ -37,6 +37,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
+from freehand.preview_proxy import PreviewProxies
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
 
@@ -263,6 +264,7 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
+        self.preview_proxies = PreviewProxies()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
@@ -1131,6 +1133,11 @@ class Handler(BaseHTTPRequestHandler):
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]
             return {"icons": modelicons.icons_for(names)}
+        if parts == ["api", "workbench", "preview-inspect"]:
+            app_origin = self.headers.get("Origin") or f"http://{self.headers.get('Host', '')}"
+            app_port = int(self.server.server_address[1])
+            return hub.preview_proxies.open_target(str(data.get("url") or ""), app_origin=app_origin,
+                                                   app_port=app_port)
         if len(parts) == 3 and parts[:2] == ["api", "workbench"]:
             try:
                 return hub.workbench.post(parts[2], data)
@@ -1296,6 +1303,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
             controller.suggestions.cancel()
         hub.workbench.close()
         hub.html_previews.close()
+        hub.preview_proxies.close()
         close()
 
     httpd.server_close = close_workbench
