@@ -15,6 +15,7 @@ def test_commands_ui_user_and_project_crud_and_expansion(isolated_home, tmp_path
     project.mkdir()
 
     initial = commands_ui.list_commands(project, include_project=False)
+    assert any(c["name"] == "goal" and c["scope"] == "builtin" for c in initial["items"])
     assert any(c["name"] == "review" and c["scope"] == "builtin" for c in initial["items"])
     assert len(initial["templates"]) >= 7
     assert not initial["can_save_project"]

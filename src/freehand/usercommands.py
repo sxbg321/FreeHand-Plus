@@ -1,6 +1,7 @@
-"""Slash commands that are messages: the person's own (a Markdown file each), the skills by name, and two that come
-with Freehand (/init, /review). Typed as `/name more words`, they send their text to the model, with the words put
-in at `$ARGUMENTS` (or after it). They decide nothing for the model: they are what the person would type, kept.
+"""Slash commands that are messages: the person's own (a Markdown file each), the skills by name, and built-ins that
+come with Freehand (/goal, /init, /review). Typed as `/name more words`, they send their text to the model, with the
+words put in at `$ARGUMENTS` (or after it). They decide nothing for the model: they are what the person would type,
+kept.
 
 Where they are looked for, a later one replacing an earlier one of the same name:
   ~/.freehand/commands/NAME.md                     the person's own
@@ -17,6 +18,12 @@ from freehand.runtime import auth
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BUILTIN = {
+    "goal": ("work autonomously toward a goal until verified complete",
+             "Work thoroughly and autonomously until the goal is completely achieved and verified. "
+             "Break down what is needed, carry out all steps end-to-end, run concrete checks or tests to verify "
+             "the result, fix any issues or regressions instead of stopping early, and stop only once the goal "
+             "is fully verified or a genuine blocker requires user input. Reply in the same language as the user "
+             "and summarize what changed and how it was verified.\n\n$ARGUMENTS"),
     "init": ("write an AGENTS.md for this repository",
              "Look through this repository and write an AGENTS.md at its root for coding agents that work here: "
              "how to set it up, build, lint and run the tests (the exact commands), how the code is laid out, and "

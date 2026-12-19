@@ -197,6 +197,10 @@
     "Enter sends for the next step · Ctrl+Enter queues · Esc stops": "Enter 下一步读入 · Ctrl+Enter 排队 · Esc 停止",
     "Enter sends · ⌘Enter queues · Shift+Enter new line": "Enter 发送 · ⌘Enter 排队 · Shift+Enter 换行",
     "Enter sends · Ctrl+Enter queues · Shift+Enter new line": "Enter 发送 · Ctrl+Enter 排队 · Shift+Enter 换行",
+    "Enter sends · ⌘Enter queues · Shift+Enter new line · / commands":
+      "Enter 发送 · ⌘Enter 排队 · Shift+Enter 换行 · / 使用命令",
+    "Enter sends · Ctrl+Enter queues · Shift+Enter new line · / commands":
+      "Enter 发送 · Ctrl+Enter 排队 · Shift+Enter 换行 · / 使用命令",
     "Queued messages were not sent; they are back in the input.": "排队消息未发送，已放回输入框。",
     "Steer (Enter)": "引导（Enter）",
     "send; while working, steer": "发送；工作时引导",
@@ -271,6 +275,8 @@
   const translate = (source) => {
     const key = source.trim();
     if (zh[key]) return zh[key];
+    const sentMatch = key.match(/^(.+) \(sent to the model\)$/);
+    if (sentMatch) return `${translate(sentMatch[1]) || sentMatch[1]}（发送给模型）`;
     for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
     return null;
   };
@@ -520,6 +526,45 @@
     "Reusable /slash prompt templates saved as Markdown files, with $ARGUMENTS expansion.":
       "以 Markdown 保存的可复用 /斜杠指令模板，支持 $ARGUMENTS 参数展开。",
     "Recap & distill knowledge…": "脱敏复盘与知识沉淀…",
+    // Built-in slash command descriptions, /help rows, and command feedback
+    "start a new session in this folder": "在当前目录新建会话",
+    "switch the model": "切换模型",
+    "reasoning effort": "调整推理强度",
+    "what the files changed since your last message": "查看上次消息后的文件改动",
+    "put the files back as they were before your last message": "将文件还原到上次消息之前",
+    "go back to before one of your messages": "回退到更早的某条消息之前",
+    "look inside the model's context": "查看模型上下文详情",
+    "give this session a title": "为当前会话重命名",
+    "save this session as a web page": "将当前会话导出为网页",
+    "copy the model's last reply": "复制模型的最后一条回复",
+    "pin this session to the top of its project, or unpin it": "在项目中置顶或取消置顶此会话",
+    "archive this session (search still finds it)": "归档此会话（仍可通过搜索找到）",
+    "the skills a session here is told about": "查看与管理当前目录的技能",
+    "sign in, or add an API key": "登录账户或添加 API 密钥",
+    "theme, notifications and the rest": "打开主题、通知与其他设置",
+    "keys and commands": "查看快捷键与可用命令",
+    "work autonomously toward a goal until verified complete": "以目标为导向持续推进，直至完成并通过验证",
+    "write an AGENTS.md for this repository": "为当前仓库编写或完善 AGENTS.md",
+    "review the uncommitted changes": "审查当前未提交的代码改动",
+    "a skill": "技能",
+    "a new line": "换行",
+    "use slash commands": "使用斜杠命令",
+    "what you sent before": "浏览历史输入",
+    "stop the model; close a menu or panel": "停止模型；关闭菜单或面板",
+    "new session": "新建会话",
+    "sessions, projects and actions": "会话、项目与操作",
+    "show or hide the sidebar": "显示或隐藏侧栏",
+    "settings": "打开设置",
+    "this list": "打开此帮助列表",
+    "rename this session": "重命名当前会话",
+    "find in this conversation": "在此会话中查找",
+    "mention a file": "提及文件",
+    "run in your own shell and share it": "在本机 Shell 运行并共享结果",
+    "run without sharing": "在本机 Shell 运行（不共享）",
+    "there is no session yet": "还没有会话",
+    "reply copied": "已复制回复",
+    "nothing to copy yet": "还没有可复制的内容",
+    "Start without a project": "新建无项目会话",
   });
   patterns.push(
     [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
@@ -546,6 +591,10 @@
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
     [/^Shell used for commands and integrated terminals \((.+)\)$/,
       "用于命令执行与内置终端的 Shell（$1）"],
+    [new RegExp("^(\\/[\\w-]+) is not a command here(?: \\((\\/[\\w-]+)\\?\\))?\\. "
+      + "Type \\/ to see them; start with a space to send it to the model as it is\\.$"),
+     (_, cmd, near) => `${cmd} 不是此处的命令${near ? `（是否指 ${near}？）` : ""}。`
+       + "输入 / 查看全部命令；在前面加空格可按原文发给模型。"],
   );
   const originals = new WeakMap();
   let language = "en", scheduled = false;
@@ -592,6 +641,11 @@
     if (!scheduled) { scheduled = true; requestAnimationFrame(update); }
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  window.freehandRefreshI18n = update;
+  window.freehandTranslate = (source) => {
+    const raw = String(source ?? "");
+    return language === "zh" ? translate(raw) || raw : raw;
+  };
   window.freehandLanguage = (value) => {
     language = value;
     document.documentElement.lang = value === "zh" ? "zh-CN" : "en";

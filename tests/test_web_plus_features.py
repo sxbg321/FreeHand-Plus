@@ -75,3 +75,70 @@ def test_plus_features_ui_flows_without_exceptions(client, chrome_page):
 
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
+
+
+def test_slash_commands_i18n_goal_command_and_composer_hint(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    chrome_page.wait_for("view.commands.some(c => c.name === 'goal')")
+
+    # Chinese mode: composer hint includes `/ 使用命令`, slash popup shows localized descriptions with `/goal` first
+    chrome_page.eval("window.freehandLanguage('zh'); hint();")
+    zh_hint = chrome_page.eval("document.getElementById('hint').textContent")
+    assert "/ 使用命令" in zh_hint
+
+    zh_popup = chrome_page.eval("""(() => {
+      const inp = document.getElementById('input');
+      inp.focus();
+      setInput('/', 1);
+      suggest();
+      return [...document.querySelectorAll('#popup button')].map(b => ({
+        key: b.querySelector('.k')?.textContent || '',
+        detail: b.querySelector('.d')?.textContent || '',
+      }));
+    })()""")
+    assert zh_popup[0]["key"] == "/goal"
+    assert "以目标为导向" in zh_popup[0]["detail"]
+    zh_map = {item["key"]: item["detail"] for item in zh_popup}
+    assert zh_map["/new"] == "在当前目录新建会话"
+    assert zh_map["/model"] == "切换模型"
+    assert zh_map["/diff"] == "查看上次消息后的文件改动"
+    assert zh_map["/export"] == "将当前会话导出为网页"
+    assert zh_map["/review"] == "审查当前未提交的代码改动"
+
+    # Clicking /goal fills `/goal ` into the composer without immediately submitting
+    chrome_page.eval(
+        "document.querySelector('#popup button').dispatchEvent(new MouseEvent('mousedown', {bubbles:true}))"
+    )
+    assert chrome_page.eval("document.getElementById('input').value") == "/goal "
+
+    # /help dialog also translates `/` and `/goal` in Chinese
+    chrome_page.eval("help()")
+    chrome_page.wait_for("dialog.open")
+    help_text = chrome_page.eval("dialog.textContent")
+    assert "使用斜杠命令" in help_text and "以目标为导向" in help_text
+    chrome_page.eval("dialog.close()")
+    chrome_page.wait_for("!dialog.open")
+
+    # Switching to English flips composer hint and slash popup descriptions cleanly back to English
+    chrome_page.eval("window.freehandLanguage('en'); hint();")
+    en_hint = chrome_page.eval("document.getElementById('hint').textContent")
+    assert "/ commands" in en_hint and "使用命令" not in en_hint
+
+    en_popup = chrome_page.eval("""(() => {
+      const inp = document.getElementById('input');
+      inp.focus();
+      setInput('/', 1);
+      suggest();
+      return [...document.querySelectorAll('#popup button')].map(b => ({
+        key: b.querySelector('.k')?.textContent || '',
+        detail: b.querySelector('.d')?.textContent || '',
+      }));
+    })()""")
+    en_map = {item["key"]: item["detail"] for item in en_popup}
+    assert en_map["/goal"] == "work autonomously toward a goal until verified complete"
+    assert en_map["/new"] == "start a new session in this folder"
+    assert en_map["/model"] == "switch the model"
+    assert en_map["/diff"] == "what the files changed since your last message"
+    assert en_map["/export"] == "save this session as a web page"
+    assert not chrome_page.exceptions

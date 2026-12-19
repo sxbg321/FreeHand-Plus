@@ -2584,17 +2584,43 @@ function commandPalette() {
         ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
           .slice(0, 20).map((p) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
         ["Actions", [
-          ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
-            run: filterSessions }] : []),
-          ...(view.overview?.no_project?.archived && matches("Archived conversations")
-            ? [{ label: "Archived conversations", detail: String(view.overview.no_project.archived),
-              run: () => showArchived(view.overview.no_project) }] : []),
-          ...(matches("New conversation Start without a project") ? [{ label: "New conversation",
-            detail: "Start without a project", run: () => newConversation() }] : []),
-          ...(window.freehandWorkbench?.actions() || []).filter((a) => matches(a.label + " " + a.detail)),
-          ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail]) => ({
-            label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run: () => runCommand(name),
-          })),
+          ...(() => {
+            const tx = (s) => (window.freehandTranslate ? window.freehandTranslate(s) : s);
+            const items = [];
+            if (matches(`Filter sessions ${tx("Filter sessions")} ${tx("Search in the sidebar")}`)) {
+              items.push({ label: tx("Filter sessions"), detail: tx("Search in the sidebar"), run: filterSessions });
+            }
+            if (view.overview?.no_project?.archived
+                && matches(`Archived conversations ${tx("Archived conversations")}`)) {
+              items.push({ label: tx("Archived conversations"), detail: String(view.overview.no_project.archived),
+                run: () => showArchived(view.overview.no_project) });
+            }
+            if (matches(`New conversation Start without a project ${tx("New conversation")} `
+                + tx("Start without a project"))) {
+              items.push({ label: tx("New conversation"), detail: tx("Start without a project"),
+                run: () => newConversation() });
+            }
+            for (const a of (window.freehandWorkbench?.actions() || [])) {
+              if (matches(`${a.label} ${a.detail} ${tx(a.label)} ${tx(a.detail)}`)) items.push(a);
+            }
+            for (const c of view.commands) {
+              if (c.name !== "goal") continue;
+              const desc = tx(c.description);
+              if (matches(`/${c.name} ${c.description} ${desc}`)) {
+                items.push({ label: `/${c.name}`, detail: desc, run: () => {
+                  setInput(`/${c.name} `); grow(); input.focus();
+                }});
+              }
+            }
+            for (const [name, desc] of COMMANDS) {
+              const local = tx(desc);
+              if (matches(`${name} ${desc} ${local}`)) {
+                items.push({ label: name, detail: local, hint: name === "/new" ? `${MOD}N` : "",
+                  run: () => runCommand(name) });
+              }
+            }
+            return items;
+          })(),
         ]],
       ];
       choices = [];
@@ -3040,10 +3066,11 @@ function hint() {
     : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
-      : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
+      : `Enter sends · ${MOD}Enter queues · Shift+Enter new line · / commands`;
   const text = el("span", "", left);
   text.title = left;
   $("hint").replaceChildren(text);
+  window.freehandRefreshI18n?.();
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
@@ -3109,6 +3136,7 @@ async function loadCommands(cwd = view.cwd) {
   } catch {
     view.commands = [];
   }
+  if (!$("popup").hidden && /^\/[\w-]*$/.test(input.value.slice(0, input.selectionStart))) void suggest();
 }
 
 const SHOWN = 6;                                      // leave room for both conversations and projects
@@ -4662,6 +4690,7 @@ function showPopup(items, pick) {
     popup.append(button);
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  window.freehandRefreshI18n?.();
 }
 
 function hidePopup() {
@@ -4678,9 +4707,13 @@ async function suggest() {
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
     const word = before.toLowerCase();
-    const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
-                   ...view.commands.filter((c) => `/${c.name}`.startsWith(word))
-                     .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
+    const messageCommands = view.commands.filter((c) => `/${c.name}`.startsWith(word))
+      .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }));
+    const goalAt = messageCommands.findIndex((c) => c.key === "/goal");
+    const featured = goalAt >= 0 ? messageCommands.splice(goalAt, 1) : [];
+    const uiCommands = COMMANDS.filter((c) => c[0].startsWith(word))
+      .map(([key, detail, run]) => ({ key, detail, run }));
+    const items = [...featured, ...uiCommands, ...messageCommands];
     showPopup(items, (item) => {
       hidePopup();
       if (item.message) {                             // a command that is a message: written out, for its words
@@ -4735,6 +4768,7 @@ function help() {
                   [`${MOD}B`, "show or hide the sidebar"],
                   [`${MOD},`, "settings"], [`${MOD}/`, "this list"], ["F2", "rename this session"],
                   ...(desktop ? [[`${MOD}F`, "find in this conversation"]] : []),
+                  ["/", "use slash commands"],
                   ["@", "mention a file"], ["!command", "run in your own shell and share it"],
                   ["!!command", "run without sharing"], ...COMMANDS.map(([k, d]) => [k, d]),
                   ...view.commands.map((c) => [`/${c.name}`, `${c.description} (sent to the model)`])];
@@ -4750,6 +4784,7 @@ function help() {
     ok.addEventListener("click", () => done(null));
     row.append(ok);
     box.append(row);
+    window.freehandRefreshI18n?.();
   });
 }
 

@@ -4258,7 +4258,8 @@
 
         const filtered = (data.items || []).filter((c) => {
           if (scope !== "all" && c.scope !== scope) return false;
-          if (query && !(`${c.name} ${c.description || ""}`.toLowerCase().includes(query))) return false;
+          const localDesc = window.freehandTranslate ? window.freehandTranslate(c.description || "") : "";
+          if (query && !(`${c.name} ${c.description || ""} ${localDesc}`.toLowerCase().includes(query))) return false;
           return true;
         });
         if (!filtered.length) {
