@@ -268,3 +268,11 @@ dialog.settings .probe-result[data-tone=warn] { color: var(--amber); }
 .mcp-rt-pill.ok { color: var(--ok, #1a9e52); border-color: color-mix(in srgb, var(--ok, #1a9e52) 40%, transparent); }
 .mcp-rt-pill.miss { color: var(--danger, #d94141); border-color: color-mix(in srgb, var(--danger, #d94141) 45%, transparent); }
 .mcp-missing-note { display: block; font-size: 11.5px; color: var(--danger, #d94141); margin-top: 3px; }
+
+/* Safety guardrails dry-run bar */
+.guardrail-test-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.guardrail-test-input { flex: 1; min-width: 0; }
+.guardrail-verdict { margin-top: 8px; font-size: 12.5px; line-height: 1.5; }
+.guardrail-verdict:empty { display: none; }
+.guardrail-verdict.allowed { color: var(--ok, #1a9e52); font-weight: 500; }
+.guardrail-verdict.blocked { color: var(--danger, #d94141); font-weight: 500; }

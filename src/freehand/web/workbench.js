@@ -4,7 +4,8 @@
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["agents", "Agents", "多智能体"], ["tasks", "Activity", "活动"],
     ["workspaces", "Workspaces", "工作空间"], ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
-    ["mcp", "MCP servers", "MCP 服务"], ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
+    ["mcp", "MCP servers", "MCP 服务"], ["skills", "Skills", "技能管理"],
+    ["hooks", "Safety & Hooks", "安全护栏与 Hooks"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const preferredLanguage = desktop?.platform === "win32" ? "zh" : "en";
   const prefs = { language: preferredLanguage, font: "system", size: 14, density: "comfortable",
@@ -28,7 +29,8 @@
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash", mcp: "mcp",
-    skills: "skills", appearance: "appearance", health: "about", compaction: "context", shortcuts: "shortcuts" };
+    skills: "skills", hooks: "hooks", appearance: "appearance", health: "about", compaction: "context",
+    shortcuts: "shortcuts" };
   const button = (text, run, cls = "") => {
     const node = el("button", "btn " + cls, text);
     node.type = "button";
@@ -3863,6 +3865,247 @@
           button(tr("New skill", "新建技能"), () => edit(null), "ink")),
         filterBar, remoteHost, templatesHost, listHost, upload, sheet,
       );
+    },
+    async hooks(body) {
+      let data = await request("safety-hooks");
+      if (!active(body)) return;
+      let editingRule = null, editingWebhook = null, editingHookEvent = "";
+      const draw = () => {
+        if (!active(body)) return;
+        const nodes = [];
+
+        // 1. Live command dry-run tester
+        const testCmd = textBox("", "text", tr("Try a command, e.g. git push --force origin main",
+          "输入命令试测，如 git push --force origin main"));
+        testCmd.className = "guardrail-test-input";
+        const verdict = el("div", "guardrail-verdict");
+        const runTest = async () => {
+          const cmd = testCmd.value.trim();
+          if (!cmd) { testCmd.focus(); return; }
+          const res = await post("safety-dry-run", { command: cmd });
+          if (!active(body)) return;
+          verdict.className = `guardrail-verdict ${res.blocked ? "blocked" : "allowed"}`;
+          const hookNote = res.pre_bash_shell_hooks
+            ? tr(` (${res.pre_bash_shell_hooks} custom pre_bash hook(s) also configured)`,
+              `（另外配置了 ${res.pre_bash_shell_hooks} 个自定义 pre_bash 脚本）`) : "";
+          verdict.textContent = res.blocked
+            ? `${tr("BLOCKED", "已拦截")} · ${tr(res.rule_name, res.rule_name_zh)}: ${res.reason}`
+            : `${tr("ALLOWED", "允许执行")}${hookNote}`;
+        };
+        const testBtn = button(tr("Test command", "测试命令"), runTest, "ink");
+        testCmd.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); testBtn.click(); } });
+        const testRow = el("div", "guardrail-test-row");
+        testRow.append(testCmd, testBtn);
+        const testBox = el("div", "settings-block transfer-sheet");
+        testBox.append(heading(tr("Command dry-run tester", "命令试测（不执行）")),
+          text(tr("Check whether a shell or PowerShell command would be blocked by your guardrails.",
+            "检验一条 Shell / PowerShell 命令是否会被当前护栏拦截，不会实际运行命令。")),
+          testRow, verdict);
+        nodes.push(testBox);
+
+        // 2. Built-in safety guardrails
+        nodes.push(heading(tr("Built-in safety guardrails", "内置安全护栏"),
+          button(tr("Enable recommended", "一键开启推荐"), async () => {
+            data = await post("safety-guardrails", { operation: "enable-recommended" });
+            draw();
+            toast(tr("Recommended guardrails enabled", "已开启推荐安全护栏"));
+          }, "ink"),
+          button(tr("Disable all", "全部关闭"), async () => {
+            data = await post("safety-guardrails", { operation: "disable-all" });
+            draw();
+            toast(tr("All built-in guardrails disabled", "已关闭全部内置护栏"));
+          })));
+        for (const p of data.presets || []) {
+          const badge = p.recommended ? el("span", "mcp-badge http", tr("Recommended", "推荐")) : null;
+          const sw = toggle(Boolean(p.enabled), async (on) => {
+            data = await post("safety-guardrails", { operation: "toggle-preset", id: p.id, enabled: on });
+            draw();
+            toast(on ? tr(`${p.name} enabled`, `已开启：${p.name_zh}`)
+              : tr(`${p.name} disabled`, `已关闭：${p.name_zh}`));
+          }, tr(p.name, p.name_zh));
+          const c = card(tr(p.name, p.name_zh), tr(p.description, p.description_zh),
+            ...(badge ? [badge, sw] : [sw]));
+          if (!p.enabled) c.classList.add("is-disabled");
+          nodes.push(c);
+        }
+
+        // 3. Custom guardrail rules
+        nodes.push(heading(tr("Custom command block rules", "自定义拦截规则"),
+          button(tr("Add rule", "新增规则"), () => {
+            editingRule = { id: "", name: "", pattern: "", is_regex: false, message: "", enabled: true };
+            draw();
+          }, "ink")));
+        if (editingRule) {
+          const form = el("div", "settings-block transfer-sheet");
+          const nameIn = textBox(editingRule.name, "text", tr("e.g. Block prod deploy", "如：禁止部署生产环境"));
+          const patIn = textBox(editingRule.pattern, "text", tr("Substring or regex pattern", "关键字或正则表达式"));
+          const msgIn = textBox(editingRule.message, "text",
+            tr("Optional refusal reason shown to the model", "可选：拦截后返回给模型的说明"));
+          let isRegex = Boolean(editingRule.is_regex);
+          const rxToggle = toggle(isRegex, (on) => { isRegex = on; }, tr("Regular expression", "正则表达式"));
+          form.append(
+            heading(editingRule.id ? tr("Edit custom rule", "编辑自定义规则") : tr("New custom rule", "新增自定义规则"),
+              button(tr("Close", "关闭"), () => { editingRule = null; draw(); }, "quiet-btn")),
+            card(tr("Rule name", "规则名称"), "", nameIn),
+            card(tr("Match pattern", "匹配模式"), tr("Case-insensitive substring or regex.", "不区分大小写匹配。"), patIn),
+            card(tr("Use regex", "启用正则匹配"), "", rxToggle),
+            card(tr("Refusal message", "拦截说明"), "", msgIn),
+            actions("", button(tr("Cancel", "取消"), () => { editingRule = null; draw(); }),
+              button(tr("Save rule", "保存规则"), async () => {
+                data = await post("safety-guardrails", {
+                  operation: "save-custom", id: editingRule.id, name: nameIn.value,
+                  pattern: patIn.value, is_regex: isRegex, message: msgIn.value, enabled: editingRule.enabled,
+                });
+                editingRule = null;
+                draw();
+                toast(tr("Custom rule saved", "自定义规则已保存"));
+              }, "ink")),
+          );
+          nodes.push(form);
+        }
+        const customRules = data.custom_rules || [];
+        if (!customRules.length) {
+          nodes.push(el("div", "card empty", tr("No custom rules yet.", "暂无自定义拦截规则。")));
+        } else {
+          for (const rule of customRules) {
+            const tag = el("span", "mcp-badge", rule.is_regex ? "Regex" : tr("Text", "文本"));
+            const sw = toggle(rule.enabled !== false, async (on) => {
+              data = await post("safety-guardrails", { operation: "toggle-custom", id: rule.id, enabled: on });
+              draw();
+            }, rule.name);
+            const c = card(rule.name, `${rule.pattern}${rule.message ? ` · ${rule.message}` : ""}`,
+              tag, sw,
+              button(tr("Edit", "编辑"), () => { editingRule = { ...rule }; draw(); }),
+              button(tr("Remove…", "移除…"), async () => {
+                data = await post("safety-guardrails", { operation: "delete-custom", id: rule.id });
+                draw();
+                toast(tr("Rule removed", "已移除规则"));
+              }, "danger"));
+            if (rule.enabled === false) c.classList.add("is-disabled");
+            nodes.push(c);
+          }
+        }
+
+        // 4. Post-turn webhooks (Feishu / WeCom / DingTalk / Generic)
+        const KIND_LABELS = { feishu: tr("Feishu", "飞书"), wecom: tr("WeCom", "企业微信"),
+          dingtalk: tr("DingTalk", "钉钉"), generic: tr("Generic JSON", "通用 JSON") };
+        nodes.push(heading(tr("Task completion webhooks", "任务完成 Webhook 通知"),
+          button(tr("Add webhook", "添加通知"), () => {
+            editingWebhook = { id: "", name: "", kind: "feishu", url: "", min_duration_s: 30, enabled: true };
+            draw();
+          }, "ink")));
+        if (editingWebhook) {
+          const wf = el("div", "settings-block transfer-sheet");
+          const wName = textBox(editingWebhook.name, "text", tr("e.g. Feishu Dev Bot", "如：飞书开发通知群"));
+          const wKind = select([["feishu", KIND_LABELS.feishu], ["wecom", KIND_LABELS.wecom],
+            ["dingtalk", KIND_LABELS.dingtalk], ["generic", KIND_LABELS.generic]], editingWebhook.kind || "feishu");
+          const wUrl = textBox("", "url", editingWebhook.id
+            ? tr("Leave blank to keep saved URL", "留空则保留已保存的 Webhook 地址")
+            : "https://open.feishu.cn/open-apis/bot/v2/hook/...");
+          const wMin = textBox(String(editingWebhook.min_duration_s ?? 30), "number", "30");
+          wf.append(
+            heading(editingWebhook.id ? tr("Edit webhook", "编辑 Webhook") : tr("New webhook", "添加 Webhook"),
+              button(tr("Close", "关闭"), () => { editingWebhook = null; draw(); }, "quiet-btn")),
+            card(tr("Name", "名称"), "", wName),
+            card(tr("Provider", "通知渠道"), "", wKind),
+            card(tr("Webhook URL", "回调地址"), tr("HTTPS only (or localhost). Stored locally and masked in UI.",
+              "仅支持 HTTPS（或本机回环地址），本地保存且界面脱敏显示。"), wUrl),
+            card(tr("Minimum turn duration", "最短耗时阈值"),
+              tr("Only notify when a turn lasts at least N seconds (0 = always).",
+                "仅当单轮任务耗时达到该秒数才推送（0 表示每次都通知）。"), unit(wMin, "s")),
+            actions("", button(tr("Cancel", "取消"), () => { editingWebhook = null; draw(); }),
+              button(tr("Save webhook", "保存通知"), async () => {
+                data = await post("safety-webhook", {
+                  operation: "save", id: editingWebhook.id, name: wName.value, kind: wKind.value,
+                  url: wUrl.value, min_duration_s: Number(wMin.value || 0), enabled: editingWebhook.enabled,
+                });
+                editingWebhook = null;
+                draw();
+                toast(tr("Webhook saved", "Webhook 已保存"));
+              }, "ink")),
+          );
+          nodes.push(wf);
+        }
+        const hooksList = data.webhooks || [];
+        if (!hooksList.length) {
+          nodes.push(el("div", "card empty", tr("No webhooks configured. Add Feishu, WeCom, DingTalk or JSON webhooks.",
+            "暂无通知配置。可接入飞书、企业微信、钉钉或通用 JSON Webhook，长任务完成后自动提醒。")));
+        } else {
+          for (const wh of hooksList) {
+            const badge = el("span", "mcp-badge http", KIND_LABELS[wh.kind] || wh.kind);
+            const sw = toggle(wh.enabled !== false, async (on) => {
+              data = await post("safety-webhook", { operation: "toggle", id: wh.id, enabled: on });
+              draw();
+            }, wh.name);
+            const detail = `${wh.url_masked} · ≥ ${wh.min_duration_s}s`;
+            const c = card(wh.name, detail, badge, sw,
+              button(tr("Test", "测试发送"), async () => {
+                const res = await post("safety-webhook-test", { id: wh.id });
+                toast(res.ok ? tr(`Test sent (${res.detail})`, `测试通知已发送（${res.detail}）`)
+                  : tr(`Test failed: ${res.detail}`, `测试发送失败：${res.detail}`));
+              }),
+              button(tr("Edit", "编辑"), () => { editingWebhook = { ...wh, url: "" }; draw(); }),
+              button(tr("Remove…", "移除…"), async () => {
+                data = await post("safety-webhook", { operation: "delete", id: wh.id });
+                draw();
+                toast(tr("Webhook removed", "已移除通知"));
+              }, "danger"));
+            if (wh.enabled === false) c.classList.add("is-disabled");
+            nodes.push(c);
+          }
+        }
+
+        // 5. Raw lifecycle shell hooks (advanced, compatible with ~/.freehand/config.json hooks)
+        const hookNodes = [text(tr("Advanced shell commands from ~/.freehand/config.json. "
+          + "Each receives a JSON event on stdin; a non-zero pre_bash exit blocks the command.",
+          "高级自定义脚本（保存在 ~/.freehand/config.json）。"
+          + "每次触发会通过 stdin 传入 JSON 事件；pre_bash 返回非零退出码即可拦截命令。"))];
+        const EVENT_LABELS = {
+          on_session_start: tr("Session start (on_session_start)", "会话启动（on_session_start）"),
+          pre_bash: tr("Before bash command (pre_bash)", "命令执行前（pre_bash · 可拦截）"),
+          post_bash: tr("After bash command (post_bash)", "命令执行后（post_bash）"),
+          post_turn: tr("After turn finishes (post_turn)", "任务轮结束后（post_turn）"),
+        };
+        for (const ev of data.events || []) {
+          const entries = (data.hooks || {})[ev] || [];
+          hookNodes.push(heading(EVENT_LABELS[ev] || ev, button(tr("Add script", "添加脚本"), () => {
+            editingHookEvent = editingHookEvent === ev ? "" : ev;
+            draw();
+          })));
+          if (editingHookEvent === ev) {
+            const cmdIn = textBox("", "text", tr("e.g. python C:\\hooks\\audit.py", "如：python C:\\hooks\\audit.py"));
+            const tIn = textBox("15", "number", "15");
+            const box = el("div", "transfer-sheet");
+            box.append(card(tr("Command", "脚本命令"), "", cmdIn),
+              card(tr("Timeout", "超时时间"), "", unit(tIn, "s")),
+              actions("", button(tr("Cancel", "取消"), () => { editingHookEvent = ""; draw(); }),
+                button(tr("Add", "添加"), async () => {
+                  data = await post("safety-hook", {
+                    operation: "save", event: ev, command: cmdIn.value, timeout_s: Number(tIn.value || 15),
+                  });
+                  editingHookEvent = "";
+                  draw();
+                  toast(tr("Hook added", "Hook 脚本已添加"));
+                }, "ink")));
+            hookNodes.push(box);
+          }
+          if (!entries.length) {
+            hookNodes.push(el("div", "card empty", tr("None configured.", "未配置脚本。")));
+          } else {
+            entries.forEach((entry, index) => {
+              hookNodes.push(card(entry.command, `${tr("Timeout", "超时")}: ${entry.timeout_s}s`,
+                button(tr("Remove", "移除"), async () => {
+                  data = await post("safety-hook", { operation: "delete", event: ev, index });
+                  draw();
+                  toast(tr("Hook removed", "已移除 Hook"));
+                }, "danger")));
+            });
+          }
+        }
+        nodes.push(disclosure(tr("Lifecycle shell hooks (advanced)", "生命周期脚本 Hooks（高级）"), ...hookNodes));
+        body.replaceChildren(...nodes);
+      };
+      draw();
     },
     async appearance(body) {
       body.replaceChildren();

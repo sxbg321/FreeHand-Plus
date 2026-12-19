@@ -509,6 +509,9 @@
     "Nothing to commit": "没有可提交的内容", "Git actions": "Git 操作",
     "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
     "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
+    "Safety & Hooks": "安全护栏与 Hooks",
+    "Block risky shell commands locally, configure lifecycle hooks, and send webhook alerts.":
+      "本机拦截高危命令、配置生命周期脚本 Hooks，以及飞书/企微/钉钉任务完成通知。",
   });
   patterns.push(
     [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],

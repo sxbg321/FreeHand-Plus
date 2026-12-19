@@ -65,7 +65,15 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
 
 
 def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False) -> str | None:
-    """Run all configured hooks for *event*. When *blocking* is True, the first non-zero exit returns its reason."""
+    """Run built-in guardrails, configured shell hooks, and post-turn webhooks for *event*."""
+    if event == "pre_bash" and blocking:
+        from freehand import safety_hooks
+        refused = safety_hooks.check_command(str(payload.get("command") or ""), cwd=cwd)
+        if refused:
+            return refused
+    if event == "post_turn":
+        from freehand import safety_hooks
+        safety_hooks.dispatch_webhooks(payload)
     specs = configured(event)
     if not specs:
         return None

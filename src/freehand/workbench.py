@@ -456,6 +456,9 @@ class Workbench:
         if action == "mcp":
             from freehand import mcp_skills
             return mcp_skills.list_mcp()
+        if action == "safety-hooks":
+            from freehand import safety_hooks
+            return safety_hooks.overview()
         if action == "skills":
             from freehand import mcp_skills
             cwd = None
@@ -552,7 +555,8 @@ class Workbench:
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
                       "connection-discover", "connection-probe", "limits-install", "mcp-test",
-                      "skill-fetch", "team", "team-run", "team-stop", "team-handoff"):
+                      "skill-fetch", "safety-webhook-test", "safety-dry-run",
+                      "team", "team-run", "team-stop", "team-handoff"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -664,6 +668,21 @@ class Workbench:
         if action == "skill":
             from freehand import mcp_skills
             return mcp_skills.mutate_skill(data)
+        if action == "safety-guardrails":
+            from freehand import safety_hooks
+            return safety_hooks.save_guardrails(data)
+        if action == "safety-hook":
+            from freehand import safety_hooks
+            return safety_hooks.save_hook(data)
+        if action == "safety-webhook":
+            from freehand import safety_hooks
+            return safety_hooks.save_webhook(data)
+        if action == "safety-webhook-test":
+            from freehand import safety_hooks
+            return safety_hooks.test_webhook(str(data.get("id") or ""))
+        if action == "safety-dry-run":
+            from freehand import safety_hooks
+            return safety_hooks.dry_run(str(data.get("command") or ""))
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
             path = session.settings_path()
