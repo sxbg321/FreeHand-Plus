@@ -5,7 +5,7 @@ name: Release
 on:
   push:
     # Community Windows builds have their own distribution, separate from the upstream PyPI package.
-    tags: ["v*", "!v*-plus.*"]
+    tags: ["v*", "!v*-plus.*", "!v*-preview*"]
 
 permissions:
   contents: read

@@ -9,7 +9,6 @@ on:
     paths:
       - '.github/workflows/windows-preview.yml'
       - '.github/scripts/windows_preview.py'
-      - '.github/scripts/npm_audit.py'
       - 'desktop/package.json'
       - 'desktop/package-lock.json'
 
@@ -45,11 +44,11 @@ jobs:
         run: python3 .github/scripts/windows_preview.py detect
 
   windows:
-    name: Test and package Windows x64
+    name: Test and package Windows x64 (WebView2)
     needs: preview
     if: needs.preview.outputs.build == 'true'
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       PYTHONUTF8: '1'
       UPSTREAM_TAG: ${{ needs.preview.outputs.tag }}
@@ -79,11 +78,8 @@ jobs:
             exit 1
           fi
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
+      - name: Verify bridge isolation and message delivery
+        run: node tests/webview2_bridge.js
       - name: Install locked Python dependencies
         run: uv sync --python 3.12 --extra dev --extra windows --locked
       - name: Run offline regression tests
@@ -91,7 +87,9 @@ jobs:
           uv run --no-sync pytest -q --junitxml=test-results/windows.xml
           tests/test_windows.py tests/test_connections.py tests/test_model_probe.py
           tests/test_providers.py tests/test_context_window.py tests/test_release_workflows.py
-          tests/test_windows_preview.py tests/test_npm_audit.py
+          tests/test_windows_preview.py tests/test_npm_audit.py tests/test_desktop_voice.py
+          tests/test_web_capture.py tests/test_safety_hooks.py tests/test_commands_ui.py
+          tests/test_export_recap.py tests/test_failover_profiles.py tests/test_preview_inspector.py
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -100,21 +98,9 @@ jobs:
           path: test-results/windows.xml
           if-no-files-found: ignore
           retention-days: 14
-      - name: Install locked desktop dependencies
-        run: npm ci
-        working-directory: desktop
-      - name: Check desktop dependencies
-        working-directory: desktop
-        run: |
-          uv run --no-sync python ../.github/scripts/npm_audit.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run test:build-deps
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run test:updates
-      - name: Build the bundled Windows desktop
-        run: npm run dist:win
-        working-directory: desktop
-      - name: Create portable ZIP and smoke-test the extracted app
+      - name: Build the lightweight WebView2 desktop
+        run: .\desktop\scripts\build-webview2.cmd
+      - name: Attach provenance and smoke-test the extracted WebView2 app
         run: uv run --no-sync python .github/scripts/windows_preview.py package
       - name: Upload Windows preview
         id: upload
@@ -130,5 +116,42 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
-          "Built and smoke-tested **$env:UPSTREAM_TAG** (Windows x64)." >> $env:GITHUB_STEP_SUMMARY
+          "Built and smoke-tested **$env:UPSTREAM_TAG** (Windows x64 WebView2)." >> $env:GITHUB_STEP_SUMMARY
           "[Download the portable ZIP and SHA-256 checksum]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY
+
+  publish:
+    name: Publish Upstream Preview Pre-release
+    needs: [preview, windows]
+    if: needs.preview.outputs.build == 'true' && github.repository == 'sxbg321/FreeHand-Plus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.preview.outputs.artifact }}
+          path: preview-output
+      - name: Create or update GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ needs.preview.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.preview.outputs.sha }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TAG="${UPSTREAM_TAG}-preview"
+          NOTES="$(printf 'Automated Windows x64 WebView2 preview tracking Microsoft FreeHand %s (`%s`).\n\n- Upstream release: https://github.com/microsoft/FreeHand/releases/tag/%s\n- CI build & smoke run: %s\n' \
+            "$UPSTREAM_TAG" "${UPSTREAM_SHA:0:12}" "$UPSTREAM_TAG" "$RUN_URL")"
+          shopt -s nullglob
+          assets=(preview-output/FreeHand-Plus-*-preview-win-x64.zip preview-output/SHA256SUMS.txt)
+          test "${#assets[@]}" -eq 2 || { echo "Expected preview ZIP and SHA256SUMS.txt"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "FreeHand Plus · Upstream Preview ${UPSTREAM_TAG} (WebView2)" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

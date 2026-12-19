@@ -66,33 +66,34 @@ def test_package_checks_extracted_files_and_hashes_archive(monkeypatch, tmp_path
     package = CI["package"]
     monkeypatch.chdir(tmp_path)
     for name, value in {
-        "RUNNER_TEMP": str(tmp_path), "UPSTREAM_TAG": "v0.1.5", "UPSTREAM_SHA": "a" * 40,
+        "RUNNER_TEMP": str(tmp_path), "UPSTREAM_TAG": "v0.1.6", "UPSTREAM_SHA": "a" * 40,
         "GITHUB_SHA": "b" * 40, "GITHUB_REPOSITORY": "sxbg321/FreeHand-Plus", "GITHUB_RUN_ID": "42",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(package.__globals__["subprocess"], "run", lambda *args, **kwargs: None)
     monkeypatch.setitem(package.__globals__, "git", lambda *args: b"test source\n")
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "desktop/WINDOWS.md",
-                 "desktop/dist/win-unpacked/Freehand Windows.exe",
-                 "desktop/dist/win-unpacked/resources/freehand/freehand.exe",
-                 "desktop/dist/win-unpacked/resources/python/python3.exe"):
-        path = Path(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("test")
+    dist = Path("desktop/dist")
+    dist.mkdir(parents=True, exist_ok=True)
+    built = dist / "FreeHand-Plus-0.1.6-plus.1-win-x64.zip"
+    with ZipFile(built, "w") as src:
+        for member in ("FreeHand Plus/FreeHand Plus.exe", "FreeHand Plus/python/agent.exe",
+                       "FreeHand Plus/WebView2Loader.dll", "FreeHand Plus/LICENSE"):
+            src.writestr(member, "test")
 
     checked = []
 
-    def smoke_test(app, scratch):
-        assert app.is_relative_to(scratch) and app.read_text() == "test"
-        assert (app.parent / "resources/python/python3.exe").is_file()
-        checked.append(app)
+    def smoke_test(folder, scratch):
+        assert folder.is_relative_to(scratch) and (folder / "FreeHand Plus.exe").read_text() == "test"
+        assert (folder / "python/agent.exe").is_file()
+        checked.append(folder)
 
     monkeypatch.setitem(package.__globals__, "smoke_test", smoke_test)
     package()
     assert len(checked) == 1
-    archive = Path("preview-output/FreeHand-Plus-v0.1.5-preview-win-x64.zip")
+    archive = Path("preview-output/FreeHand-Plus-v0.1.6-preview-win-x64.zip")
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     assert Path("preview-output/SHA256SUMS.txt").read_text() == f"{checksum}  {archive.name}\n"
     with ZipFile(archive) as zip_file:
-        assert zip_file.read("Freehand Windows/windows-source.patch") == b"test source\n"
-        assert b"/actions/runs/42" in zip_file.read("Freehand Windows/build-info.json")
+        assert zip_file.read("FreeHand Plus/windows-source.patch") == b"test source\n"
+        info = zip_file.read("FreeHand Plus/build-info.json")
+        assert b"/actions/runs/42" in info and b'"webview2"' in info

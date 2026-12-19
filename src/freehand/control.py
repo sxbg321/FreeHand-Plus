@@ -17,10 +17,10 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
-from freehand import export, hooks, inputs, session, ui
-from freehand.runtime import filelock
+from freehand import attachments, export, hooks, inputs, session, ui
+from freehand.runtime import filelock, imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -28,7 +28,7 @@ from freehand.suggestions import Suggestions
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
 WATCH_EVERY_S = 0.5           # how often the journal is looked at for what another Freehand process does
-IMAGES_MAX = 8
+IMAGES_MAX = attachments.IMAGES_MAX
 
 
 
@@ -84,19 +84,127 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
             "tokens_before": before, "tokens_after": after}
 
 
-def history(d: Path) -> list[dict[str, Any]]:
+class TurnStart(NamedTuple):
+    offset: int
+    line: int
+    images: int
+    preview: str = ""
+    at: float = 0
+
+
+class HistoryIndex:
+    """Keep turn boundaries and a small parsed tail, never the (much larger) command outputs.
+
+    Journal writes append, even a rewind. Image files from withdrawn messages still occupy their original slots.
+    Older pages end at the next visible question, so a queued message and its work always travel together.
+    """
+    LINES = 420
+    BYTES = 512 * 1024
+    TURNS = 32
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stamp: os.stat_result | None = None
+        self.turns: list[TurnStart] = []
+        self.tail: deque[tuple[int, dict[str, Any]]] = deque(maxlen=self.LINES)
+        self.lines = self.images = 0
+
+    def _extend(self, stream, stamp: os.stat_result) -> None:
+        prev = self.stamp
+        if prev and os.path.samestat(prev, stamp):
+            if prev.st_size == stamp.st_size and prev.st_mtime_ns == stamp.st_mtime_ns:
+                return
+            if prev.st_size < stamp.st_size:
+                stream.seek(prev.st_size)
+        if not stream.tell():
+            self.turns.clear()
+            self.tail.clear()
+            self.lines = self.images = 0
+        self.stamp = None
+        complete = True
+        while (offset := stream.tell()) < stamp.st_size:
+            raw = stream.readline(stamp.st_size - offset)
+            if not raw:
+                return
+            if not raw.endswith(b"\n"):
+                # A writer can still be finishing a record. Never cache that boundary.
+                complete = False
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if ev.get("kind") == "user":
+                if not ev.get("queued") and not ev.get("context_only"):
+                    preview = export.user_text(str(ev.get("text", "")))[:240]
+                    self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
+                self.images += int(ev.get("images") or 0)
+            elif ev.get("kind") == "rewind":
+                del self.turns[max(0, int(ev.get("users") or 0)):]
+            self.lines += 1
+            self.tail.append((offset, ev))
+            while self.tail and stream.tell() - self.tail[0][0] > self.BYTES:
+                self.tail.popleft()
+        if complete:
+            self.stamp = stamp
+
+    def page(self, d: Path, before: str = "", *, sent_only: bool = False) -> dict[str, Any] | None:
+        try:
+            stream = (d / "log" / "journal.jsonl").open("rb")
+        except FileNotFoundError:
+            return None if before else {"history": [], "older": None}
+        with stream, self.lock:
+            stamp = os.fstat(stream.fileno())
+            self._extend(stream, stamp)
+            end = len(self.turns)
+            stop = TurnStart(stamp.st_size, self.lines, self.images)
+            if before:
+                end = int(before.split(":")[0])
+                if not 0 < end < len(self.turns) or before != f"{end}:{self.turns[end].offset}":
+                    return None  # the selected turn was rewound, not merely followed by more turns
+                stop = self.turns[end]
+            first = max(0, end - 1)
+            while first > max(0, end - self.TURNS):
+                prev = self.turns[first - 1]
+                if stop.line - prev.line > self.LINES or stop.offset - prev.offset > self.BYTES:
+                    break
+                first -= 1
+            start = self.turns[first] if first else TurnStart(0, 0, 0)
+            previews = [] if before else [{"text": t.preview, "at": t.at} for t in self.turns[:first]]
+            if self.tail and start.offset >= self.tail[0][0]:
+                records = [ev for pos, ev in self.tail if start.offset <= pos < stop.offset]
+            else:
+                stream.seek(start.offset)
+                records = []
+                for raw in stream.read(stop.offset - start.offset).splitlines():
+                    try:
+                        records.append(json.loads(raw))
+                    except ValueError:
+                        continue
+        older = f"{first}:{start.offset}" if first else None
+        if sent_only:
+            # The composer needs full messages, including queued ones, but not the work between them.
+            inputs = (ev for ev in records if ev.get("kind") in ("user", "rewind"))
+            sent = [e["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
+            return {"sent": sent, "older": older}
+        return {"history": history(d, records, first, start.images), "previews": previews, "older": older}
+
+
+def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0,
+            image_offset: int = 0) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
-    asked = 0
+    asked = first
+    if records is None:
+        records = list(export.journal(d))
     # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
     # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d))
+    stored = iter(export.stored_images(d)[image_offset:])
     pictures: dict[Any, list[str]] = {}
-    for ev in export.journal(d):
+    for ev in records:
         if ev.get("kind") == "user" and int(ev.get("images") or 0):
             pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d):
+    for e in export.timeline(d, records, first):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
@@ -192,6 +300,7 @@ said_item = ui.said_item
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
+        self.history_index = HistoryIndex()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
@@ -295,6 +404,7 @@ class Controller:
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
+                "image_max_bytes": attachments.budget(cfg),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
@@ -350,7 +460,7 @@ class Controller:
         in the browser signs in, and a service of its own address that needs no key is not "not signed in"."""
         text = ui.plan_text(self.agent)
         if session.credentials_problem(self.agent.cfg) is None and (text.startswith("Not signed in")
-                                                                     or text.endswith("no API key")):
+                                                                     or text.endswith(("no API key", ui.NAME_A_KEY))):
             return f"Using {self.agent.cfg.get('api_base') or 'the configured service'}"
         return (text.replace("/login, or set", "sign in under Settings, or set")
                 .replace("no key: freehand login anthropic", "no key: add one under Settings"))
@@ -684,11 +794,14 @@ class Controller:
             text = self.mcp_refresh + "\n\n" + text
         self.mcp_refresh = None
         t0 = time.time()
-        try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
-        except (Cancelled, KeyboardInterrupt):
+        kept: dict[str, Any] | None = None
+
+        def stopped() -> None:
+            # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
+            # another window had started meanwhile.
             # The part of a reply on screen when it was stopped stays in the conversation, for the model too: what
             # the person read and answers is what the model goes on from. A call that had ended put its own there.
+            nonlocal kept
             cut = self._said.strip() if len(self.agent.items) == self._said_at else ""
             kept = said_item(self.agent.provider.name, cut) if cut else None
             if kept:
@@ -698,6 +811,10 @@ class Controller:
                 self.agent.items.append(kept)
                 self.agent.save_transcript()
                 self.agent.save_meta()
+
+        try:
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+        except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()
             with self.lock:
@@ -827,8 +944,13 @@ class Controller:
                 if self.busy:
                     self.agent.queue_message(shared)
                 else:
-                    self.agent.add_user_context(shared)
-                    self.mine()
+                    try:
+                        self.agent.add_user_context(shared)
+                    except SessionBusy:
+                        # another window runs a turn of this session: its transcript is not this one's to write now
+                        share, self.elsewhere = False, True
+                    else:
+                        self.mine()
         event = {"type": "shell", "command": command, "rc": rc, "output": clip(output.rstrip("\n")), "shared": share}
         self.emit(event)
         return event
@@ -1021,7 +1143,7 @@ class Controller:
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
-        for name in ("images", "snapshots.git"):
+        for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)

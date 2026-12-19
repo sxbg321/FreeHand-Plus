@@ -29,16 +29,18 @@ replaced by defaults and never written over.
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
-| `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
-| `api_key_env` | a variable name | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | which key signs requests (see below) |
+| `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
+| `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
+| `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
+| `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
-| `stream_idle_timeout_ms` | milliseconds | `300000` | timeout waiting for response data |
+| `stream_idle_timeout_ms` | milliseconds | `300000` | timeout waiting for response data; a connection that sends only keep-alives gets four times as long |
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
@@ -275,7 +277,7 @@ object to `~/.freehand/config.json` for new sessions:
 | `enabled` | `false` | opt into automatic summaries; `false` preserves model-managed context |
 | `threshold_tokens` | `null` | fixed absolute token threshold; `null` uses the model window minus reserve |
 | `reserve_tokens` | `16384` | headroom below the model's context window, not the summary's output length |
-| `keep_recent_tokens` | `20000` | recent tokens kept verbatim, rounded to safe message boundaries |
+| `keep_recent_tokens` | `20000` | recent tokens retained, rounded to safe message boundaries |
 | `model_overrides` | `{}` | token-budget overrides keyed by exact `provider/model` |
 
 When a context window is known, the effective threshold is the smaller of `threshold_tokens` and
@@ -286,8 +288,9 @@ switch, Freehand falls back to approximate character-based counting. This is not
 hard upper bound, especially for images and non-English text. Use enough headroom for your workload.
 
 The current model and provider generate a structured summary of older messages, updating any previous summary.
-Recent messages retain their native API representation, including reasoning signatures. Tool calls stay with
-their results. If a long task must be split, its early messages get a separate summary. The summarizer has no
+Recent messages keep their native API format and tool calls stay with their results. For Anthropic Messages,
+Freehand omits thinking and redacted thinking blocks tied to the replaced history from the active conversation.
+If a long task must be split, its early messages get a separate summary. The summarizer has no
 tools and cannot receive live steering; messages typed during it remain queued for the task. This works with
 Responses, Anthropic Messages and Chat Completions, including compatible gateways; it does not use a provider's
 native compact endpoint or automatically select a different model.
@@ -303,7 +306,9 @@ in the model-call journal. Thinking blocks are excluded from summary input; each
 to its first 2,000 characters. File paths and operations are retained through the summary, not inferred from
 arbitrary shell commands. Unsuccessful, refused, incomplete, non-shrinking or cancelled summaries do not replace
 the original context. With compaction enabled, a context-overflow error can trigger one compaction and retry;
-a sole oversized message or history with no safe removable prefix can still overflow.
+a sole oversized message or history with no safe removable prefix can still overflow. If the service rejects the
+compacted history as invalid, Freehand restores the pre-compaction conversation and stops the turn rather than
+paying to summarize it again.
 
 Before replacement, the entire original transcript is archived under
 `<session>/log/outputs/compaction-*.json`. Conversation history in the interface is retained. The model's active
@@ -338,6 +343,11 @@ A key is looked up by the name in `api_key_env`: first in the environment, then 
 `freehand login openai`, `freehand login anthropic` or `freehand login --key-env NAME`. A saved key sits in
 `auth.json`, which only your account can read; a key in the environment is passed on to every command the model
 runs (unless `shell_environment_policy` leaves it out). `freehand status` shows which credentials are there without showing them.
+
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are sent only to OpenAI's and Anthropic's own addresses. With an `api_base`
+of your own (a gateway, a proxy, a local server, any `openai-chat` service) no key is sent unless `api_key_env`
+names one, so a key is never handed to a service it was not issued for. To send the OpenAI key through a proxy of
+yours, say so: `"api_key_env": "OPENAI_API_KEY"`.
 
 ### Commands, trust and hooks
 

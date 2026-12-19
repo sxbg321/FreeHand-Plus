@@ -3,7 +3,7 @@
 用中文描述任务，让 AI 在本机改文件、跑测试，再在同一窗口逐行查看改动。
 支持 **14 家国内常用模型服务商预设**、自建 OpenAI 兼容网关，以及 Ollama / LM Studio 本地模型。
 
-**[下载 Windows x64 · 23 MiB][zip]** · [v0.1.5-plus.5][release] · [SHA-256][hash] · [快速开始](#快速开始) · [English](#english)
+**[下载 Windows x64 · 23 MiB][zip]** · [v0.1.6-plus.1][release] · [SHA-256][hash] · [快速开始](#快速开始) · [English](#english)
 
 **下载体积缩小约 88%**。上版 ZIP 为 196.3 MiB，新版约 23.1 MiB，解压后约 73.6 MiB。
 新版用 C# 原生窗口和 Windows 的 WebView2 显示工作台，包内只带一套 Python 3.12，无需另装 Python 或 Node.js。
@@ -41,7 +41,7 @@
 > 当前为未签名社区预览版。模型能以你的 Windows 账户权限执行命令，默认没有沙箱，也不会逐条请求确认。
 > 请先用临时目录或仓库副本试用。项目内容可能发给你选择的模型服务，请只连接可信地址。详见[安全说明](docs/security.md)。
 
-1. **打开程序。** 将 [v0.1.5-plus.5 的 ZIP][zip] 完整解压到新文件夹，双击 `FreeHand Plus.exe`。
+1. **打开程序。** 将 [v0.1.6-plus.1 的 ZIP][zip] 完整解压到新文件夹，双击 `FreeHand Plus.exe`。
    需要 Windows 10/11 x64、.NET Framework 4.8 和 [WebView2 运行时][wv2]。如需 Git 面板请安装 [Git for Windows][git]。
    从 Electron 版升级时，先退出旧版托盘程序。会话和连接共用原来的数据目录，托盘和快捷键偏好需单独设置。
 2. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务商预设或自定义接口，填写密钥后点 **获取模型**，选好模型点击 **添加连接**。也可直接点击 **导入配置** 批量导入 JSON。
@@ -109,7 +109,7 @@
 
 - 轻量版经过 Windows x64 解压启动和工作台冒烟验证。预设入口的可用模型和费用取决于你的账户。
 - 在 **设置 → 关于** 或系统托盘菜单可检查更新、切换更新通道（预览版 / 稳定版）与配置关闭最小化到托盘；便携版替换解压目录即可升级，原有设置和会话保留。详见 [Windows 指南](desktop/WINDOWS.md)。
-- FreeHand Plus 基于 [FreeHand v0.1.5][upstream]，沿用上游的智能体循环与核心设计，由社区独立维护，未经微软背书。可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+- FreeHand Plus 基于 [FreeHand v0.1.6][upstream]，沿用上游的智能体循环与核心设计，由社区独立维护，未经微软背书。可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## English
 
@@ -126,10 +126,10 @@ The [Windows x64 ZIP][zip] is about 23 MiB, down from 196 MiB. The native C# win
 a new folder and open `FreeHand Plus.exe`. This unsigned community build runs commands with your account
 permissions, without sandboxing or per-command approval. Start with a disposable project and a trusted provider.
 
-[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.5/FreeHand-Plus-0.1.5-plus.5-win-x64.zip
-[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.5/SHA256SUMS.txt
-[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.5
+[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.6-plus.1/FreeHand-Plus-0.1.6-plus.1-win-x64.zip
+[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.6-plus.1/SHA256SUMS.txt
+[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.6-plus.1
 [wv2]: https://developer.microsoft.com/microsoft-edge/webview2/
 [releases]: https://github.com/sxbg321/FreeHand-Plus/releases
-[upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.5
+[upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.6
 [git]: https://gitforwindows.org/

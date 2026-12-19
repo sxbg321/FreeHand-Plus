@@ -1,7 +1,6 @@
-"""Resolve an official Preview and assemble an offline-tested Windows portable ZIP."""
+"""Resolve an official Preview and assemble an offline-tested Windows WebView2 portable ZIP."""
 
 import hashlib
-from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -9,8 +8,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -18,7 +16,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 UPSTREAM = "microsoft/FreeHand"
 TAG = re.compile(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{40}")
-APP = "Freehand Windows"
+APP = "FreeHand Plus"
+EXE = APP + ".exe"
 
 
 def github_api(route, **params):
@@ -69,57 +68,39 @@ def detect():
         exists = any(item["name"] == artifact and not item["expired"] for item in artifacts)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"tag={tag}\nsha={sha}\nartifact={artifact}\nbuild={str(not exists).lower()}\n")
-    status = "Already has a downloadable build." if exists else "Queued for Windows tests and packaging."
+    status = "Already has a downloadable build." if exists else "Queued for Windows WebView2 tests and packaging."
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"Microsoft FreeHand **{tag}** at **{sha[:12]}**. {status}\n")
 
 
-def stop_smoke_service(state_file):
-    if not state_file.exists():
-        return
-    state = json.loads(state_file.read_text(encoding="utf-8"))
-    port = urlsplit(state["url"]).port
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json"}
-        connection.request("POST", "/api/shutdown", body=b"{}", headers=headers)
-        response = connection.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Smoke test service shutdown returned HTTP {response.status}.")
-    finally:
-        connection.close()
-    deadline = time.monotonic() + 10
-    while state_file.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    if state_file.exists():
-        raise RuntimeError("Smoke test service did not stop within 10 seconds.")
-
-
-def smoke_test(app, scratch):
-    service = scratch / "service-profile"
-    config = {
+def smoke_test(folder, scratch):
+    """Run the extracted WebView2 portable build in an isolated smoke profile."""
+    home = scratch / "service-profile"
+    report = scratch / "smoke.json"
+    env = {
         **os.environ,
-        "FREEHAND_DESKTOP_SMOKE": "1",
+        "FREEHAND_HOME": str(home),
         "FREEHAND_DESKTOP_PROFILE": str(scratch / "desktop-profile"),
-        "FREEHAND_HOME": str(service),
+        "FREEHAND_WEBVIEW2_SMOKE": str(report),
+        "FREEHAND_WEB_IDLE_S": "15",
         "TEMP": str(scratch),
         "TMP": str(scratch),
     }
-    try:
-        process = subprocess.run([str(app)], cwd=app.parent, env=config, capture_output=True, timeout=90,
-                                 encoding="utf-8", errors="replace")
-    finally:
-        stop_smoke_service(service / "web.json")
-    print(process.stdout, end="")
-    print(process.stderr, end="", file=sys.stderr)
-    process.check_returncode()
-    # The app may exit successfully before loading the workbench, so also require its readiness report.
-    for line in process.stdout.splitlines():
-        if line.startswith("{"):
-            report = json.loads(line)
-            if report.get("page") and report.get("ready") and report.get("bridge") == "function":
-                return
-    raise RuntimeError("The extracted app did not report a ready workbench.")
+    for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"):
+        env.pop(key, None)
+    result = subprocess.run([str(folder / EXE)], env=env, cwd=scratch, timeout=100)
+    outcome = json.loads(report.read_text(encoding="utf-8-sig")) if report.exists() else {}
+    print("WebView2 preview smoke:", outcome, flush=True)
+    checks = ("ready", "bridge", "signedIn", "prefs", "files", "recovery", "voice")
+    if result.returncode or not all(outcome.get(k) for k in checks):
+        raise RuntimeError("The extracted WebView2 preview app did not pass startup and bridge checks.")
+
+
+def _find_webview2_zip(dist: Path) -> Path:
+    candidates = sorted(dist.glob("FreeHand-Plus-*-win-x64.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not candidates:
+        raise FileNotFoundError("No built WebView2 archive found under desktop/dist/.")
+    return candidates[0]
 
 
 def package():
@@ -127,10 +108,7 @@ def package():
     if not TAG.fullmatch(tag) or not SHA.fullmatch(sha):
         raise ValueError("Invalid upstream build provenance.")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
-    bundle = Path("desktop/dist/win-unpacked")
-    for path in (f"{APP}.exe", "resources/freehand/freehand.exe", "resources/python/python3.exe"):
-        if not (bundle / path).is_file():
-            raise FileNotFoundError(bundle / path)
+    source_zip = _find_webview2_zip(Path("desktop/dist"))
     output = Path("preview-output")
     output.mkdir(exist_ok=True)
     portable = output / f"FreeHand-Plus-{tag}-preview-win-x64.zip"
@@ -140,22 +118,23 @@ def package():
         "plus_commit": os.environ["GITHUB_SHA"],
         "source_tree": git("rev-parse", "HEAD^{tree}").decode("ascii").strip(),
         "run": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+        "shell": "webview2",
     }
-    with ZipFile(portable, "w", ZIP_DEFLATED, compresslevel=5) as archive:
-        for file in sorted(bundle.rglob("*")):
-            if file.is_file() and file.name != "default_app.asar":
-                archive.write(file, f"{APP}/{file.relative_to(bundle).as_posix()}")
-        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-            archive.write(name, f"{APP}/{name}")
-        archive.write("desktop/WINDOWS.md", f"{APP}/Start Here.md")
-        archive.writestr(f"{APP}/windows-source.patch", git("diff", "--binary", sha, "HEAD"))
-        archive.writestr(f"{APP}/build-info.json", json.dumps(provenance, indent=2) + "\n")
-    # Windows can retain DLL handles briefly after the service removes its state file and exits.
+    required = {f"{APP}/{EXE}", f"{APP}/python/agent.exe", f"{APP}/WebView2Loader.dll"}
+    with ZipFile(source_zip, "r") as src, ZipFile(portable, "w", ZIP_DEFLATED, compresslevel=6) as dst:
+        names = set(src.namelist())
+        missing = required - names
+        if missing:
+            raise FileNotFoundError(f"WebView2 archive missing required files: {sorted(missing)}")
+        for info in src.infolist():
+            dst.writestr(info, src.read(info.filename))
+        dst.writestr(f"{APP}/windows-source.patch", git("diff", "--binary", sha, "HEAD"))
+        dst.writestr(f"{APP}/build-info.json", json.dumps(provenance, indent=2) + "\n")
     with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], ignore_cleanup_errors=True) as folder:
         scratch = Path(folder)
         with ZipFile(portable) as archive:
             archive.extractall(scratch)
-        smoke_test(scratch / APP / f"{APP}.exe", scratch)
+        smoke_test(scratch / APP, scratch)
     with portable.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     (output / "SHA256SUMS.txt").write_text(f"{checksum}  {portable.name}\n", encoding="ascii")

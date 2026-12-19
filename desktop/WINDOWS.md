@@ -71,9 +71,8 @@ npm.cmd run dist:win
 ## 跟进微软上游 Preview
 
 [Upstream Preview · Windows x64][preview-actions] 每天北京时间 10:23 检查微软 FreeHand Releases。
-发现新 Preview 时，按标签对应的提交构建，并把上游改动临时合入本次构建。合并冲突会在运行摘要里列出。解决后可以手动重新运行。
-
-通过 Windows 回归测试后，工作流会打包并从解压目录启动应用，检查工作台能否加载。
-打开成功记录的 **Artifacts** 或运行摘要里的下载链接，获取便携 ZIP 和 `SHA256SUMS.txt`。
+发现新 Preview 时，按标签对应的提交合入上游改动，运行离线回归测试，构建轻量 **WebView2** 便携包并执行解压冒烟验证。
+通过后除上传 Actions **Artifacts** 外，还会自动发布对应的 GitHub Pre-release（`<上游版本>-preview`）及 `SHA256SUMS.txt`。
+若与上游存在合并冲突，冲突文件列表会输出在运行摘要中，解决后重新运行即可。
 
 [preview-actions]: https://github.com/sxbg321/FreeHand-Plus/actions/workflows/windows-preview.yml

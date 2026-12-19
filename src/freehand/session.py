@@ -16,8 +16,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-from freehand import modelmetadata
-from freehand.runtime import auth, filelock, providers
+from freehand import modelmetadata, safepath
+from freehand.runtime import auth, filelock, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -41,12 +41,12 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question", "send_reasoning",
+                 "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "model_catalog", "service_tier",
-                 "windows_shell", "fallback_connection_id")
+                 "cache_keepalive_s", "cache_keepalive_max", "windows_shell", "fallback_connection_id")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options", "model_catalog", "service_tier")
+                     "max_output_tokens", "image_max_bytes", "model_options", "model_catalog", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -55,6 +55,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "aimlapi": {"label": "AI/ML API", "provider": providers.CHAT, "api_key_env": "AIMLAPI_API_KEY",
+                "api_base": "https://api.aimlapi.com/v1", "model": "anthropic/claude-opus-5.5"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
@@ -272,7 +274,10 @@ def model_image_input(config: dict[str, Any], model: str) -> bool | None:
 
 
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
-    """Use discovered limits if the connection and per-model settings leave them unspecified."""
+    """Use discovered limits if the connection and per-model settings leave them unspecified. An effort the model
+    does not take becomes the nearest one it does."""
+    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
+    routed = config.get("provider") == providers.COPILOT and model == "auto"
     options = config.get("model_options") or {}
     catalog = config.get("model_catalog") or {}
     discovered = catalog.get(model) if isinstance(catalog, dict) else None
@@ -283,10 +288,12 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if catalog:
             changed["max_output_tokens"] = defaults.get("max_output_tokens")
     else:
-        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
+        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
+                                                "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-    changed["context_window"] = changed.get("context_window") or discovered.get("context_window") or context_window(model)
+    changed["context_window"] = (changed.get("context_window") or discovered.get("context_window")
+                                 or (None if routed else context_window(model)))
     if catalog and not changed.get("max_output_tokens"):
         changed["max_output_tokens"] = discovered.get("max_output_tokens")
     changed["image_input"] = model_image_input(config, model)
@@ -399,7 +406,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             return copilot.INSTALL
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
-    env = str(cfg.get("api_key_env") or prov.api_key_env)
+    env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
@@ -596,7 +603,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
                               "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
                               "auth": "auto",
-                              "api_key_env": prov.api_key_env, "retry_budget_s": RETRY_BUDGET_S}
+                              "api_key_env": None, "retry_budget_s": RETRY_BUDGET_S}
     if prov.api_base:
         config["api_base"] = prov.api_base
     same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
@@ -612,13 +619,15 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     if routes:
         config["fallback_routes"] = routes
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
-                                ("reasoning_effort", "context_window", "max_output_tokens",
+                                ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
                                  "request_extra", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    # Last, once the address is settled: the provider's own key only goes to the provider's own address.
+    config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
 
 
@@ -761,7 +770,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
-    for name in ("images", "snapshots.git"):
+    for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
@@ -796,18 +805,25 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
-def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
-    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep a session idle until its directory has moved or been removed."""
+    # A session that never ran has no lock yet. Create it only inside the managed session folder.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
+    lock.parent.mkdir(exist_ok=True)
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(filelock.lock(d / ".state" / "session.lock", blocking=False))
+            stack.enter_context(filelock.lock(lock, blocking=False))
         except BlockingIOError:
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        yield
+
+
+def trash(d: Path) -> Path:
+    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
+    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
+    with locked(d):
         return _move_to_trash(d)
 
 
