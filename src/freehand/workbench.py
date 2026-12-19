@@ -459,6 +459,23 @@ class Workbench:
         if action == "safety-hooks":
             from freehand import safety_hooks
             return safety_hooks.overview()
+        if action == "commands-ui":
+            from freehand import commands_ui
+            cwd = None
+            include_project = False
+            if data.get("session"):
+                try:
+                    _, cwd = self.context(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            elif data.get("folder"):
+                try:
+                    _, cwd, _ = self.place(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            return commands_ui.list_commands(cwd, include_project=include_project)
         if action == "skills":
             from freehand import mcp_skills
             cwd = None
@@ -555,7 +572,7 @@ class Workbench:
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
                       "connection-discover", "connection-probe", "limits-install", "mcp-test",
-                      "skill-fetch", "safety-webhook-test", "safety-dry-run",
+                      "skill-fetch", "safety-webhook-test", "safety-dry-run", "command-preview",
                       "team", "team-run", "team-stop", "team-handoff"):
             return self._post(action, data)
         with self.lock:
@@ -683,6 +700,27 @@ class Workbench:
         if action == "safety-dry-run":
             from freehand import safety_hooks
             return safety_hooks.dry_run(str(data.get("command") or ""))
+        if action == "command-ui":
+            from freehand import commands_ui
+            cwd = None
+            include_project = False
+            if data.get("session"):
+                try:
+                    _, cwd = self.context(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            elif data.get("folder"):
+                try:
+                    _, cwd, _ = self.place(data)
+                    include_project = session.trust(cwd) is True
+                except WorkbenchError:
+                    cwd = None
+            return commands_ui.mutate_command(data, cwd, include_project=include_project)
+        if action == "command-preview":
+            from freehand import commands_ui
+            return commands_ui.preview_command(str(data.get("body") or ""), str(data.get("arguments") or ""),
+                                               str(data.get("description") or ""))
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
             path = session.settings_path()

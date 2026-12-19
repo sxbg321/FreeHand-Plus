@@ -5459,7 +5459,7 @@ const showContext = guard(async () => {
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
-              ["hooks", "Safety & Hooks"], ["usage", "Usage"], ["workspaces", "Workspaces"],
+              ["commands", "Commands"], ["hooks", "Safety & Hooks"], ["usage", "Usage"], ["workspaces", "Workspaces"],
               ["trash", "Trash"], ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
 // what each page is for, under its title: one line, in the person's terms
@@ -5471,6 +5471,7 @@ const SETTINGS_HEADS = {
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
+  commands: ["Commands", "Reusable /slash prompt templates saved as Markdown files, with $ARGUMENTS expansion."],
   hooks: ["Safety & Hooks", "Block risky shell commands locally, configure lifecycle hooks, and send webhook alerts."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
@@ -5479,7 +5480,7 @@ const SETTINGS_HEADS = {
 };
 // the pages the workbench draws (its panels), in the one settings window rather than in a second one of their own
 const WORKBENCH_TABS = { context: "compaction", appearance: "appearance", shortcuts: "shortcuts",
-  mcp: "mcp", hooks: "hooks", usage: "usage", workspaces: "workspaces", trash: "trash" };
+  mcp: "mcp", commands: "commands", hooks: "hooks", usage: "usage", workspaces: "workspaces", trash: "trash" };
 
 // an option with a glyph shows only the glyph; its words stay in the button, for a screen reader and a tooltip
 function seg(options, current, change) {

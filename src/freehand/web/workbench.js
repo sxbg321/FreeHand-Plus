@@ -5,7 +5,8 @@
     ["preview", "Web preview", "网页预览"], ["agents", "Agents", "多智能体"], ["tasks", "Activity", "活动"],
     ["workspaces", "Workspaces", "工作空间"], ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["mcp", "MCP servers", "MCP 服务"], ["skills", "Skills", "技能管理"],
-    ["hooks", "Safety & Hooks", "安全护栏与 Hooks"], ["appearance", "Appearance", "外观"],
+    ["commands", "Commands", "快捷指令"], ["hooks", "Safety & Hooks", "安全护栏与 Hooks"],
+    ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const preferredLanguage = desktop?.platform === "win32" ? "zh" : "en";
   const prefs = { language: preferredLanguage, font: "system", size: 14, density: "comfortable",
@@ -29,8 +30,8 @@
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash", mcp: "mcp",
-    skills: "skills", hooks: "hooks", appearance: "appearance", health: "about", compaction: "context",
-    shortcuts: "shortcuts" };
+    skills: "skills", commands: "commands", hooks: "hooks", appearance: "appearance", health: "about",
+    compaction: "context", shortcuts: "shortcuts" };
   const button = (text, run, cls = "") => {
     const node = el("button", "btn " + cls, text);
     node.type = "button";
@@ -3865,6 +3866,164 @@
           button(tr("New skill", "新建技能"), () => edit(null), "ink")),
         filterBar, remoteHost, templatesHost, listHost, upload, sheet,
       );
+    },
+    async commands(body, sid) {
+      const loc = sid ? { session: sid } : view.cwd ? { folder: view.cwd } : {};
+      let data = await request("commands-ui", loc);
+      if (!active(body)) return;
+      let scope = "all", query = "", showTemplates = false, editing = null;
+      const draw = () => {
+        if (!active(body)) return;
+        const nodes = [];
+        const filterBar = el("div", "usage-billing-bar");
+        const scopeSeg = seg([
+          ["all", tr("All", "全部")],
+          ["user", tr("User", "用户")],
+          ["project", tr("Project", "项目")],
+          ["builtin", tr("Built-in", "内置")],
+        ], scope, (v) => { scope = v; draw(); });
+        const searchBox = textBox(query, "search", tr("Filter slash commands…", "搜索快捷指令…"));
+        searchBox.addEventListener("input", () => { query = searchBox.value.trim().toLowerCase(); draw(); });
+        filterBar.append(scopeSeg, searchBox);
+
+        nodes.push(heading(tr("Slash commands", "快捷指令管理"),
+          button(tr("Templates", "中文模板库"), () => { showTemplates = !showTemplates; editing = null; draw(); }),
+          button(tr("New command", "新建指令"), () => {
+            showTemplates = false;
+            editing = { name: "", scope: "user", description: "", body: "", sample: "" };
+            draw();
+          }, "ink")), filterBar);
+
+        if (showTemplates) {
+          const grid = el("div", "preset-grid");
+          for (const tpl of data.templates || []) {
+            const c = el("div", "card preset-card");
+            const w = el("div", "what");
+            w.append(el("b", "", `/${tpl.name} · ${tr(tpl.label, tpl.label_zh)}`),
+              el("span", "", tr(tpl.description, tpl.description_zh)));
+            c.append(w, button(tr("Use template", "套用模板"), () => {
+              showTemplates = false;
+              editing = { name: tpl.name, scope: "user", description: tr(tpl.description, tpl.description_zh),
+                body: tpl.body, sample: "" };
+              draw();
+            }));
+            grid.append(c);
+          }
+          const box = el("div", "settings-block transfer-sheet");
+          box.append(heading(tr("Starter templates", "中文开发指令模板库"),
+            button(tr("Close", "关闭"), () => { showTemplates = false; draw(); }, "quiet-btn")), grid);
+          nodes.push(box);
+        }
+
+        if (editing) {
+          const form = el("div", "settings-block transfer-sheet");
+          const nameIn = textBox(editing.name, "text", "commit");
+          const descIn = textBox(editing.description, "text",
+            tr("Short description shown in / menu", "显示在 / 菜单中的简短说明"));
+          const scopeOpts = [["user", tr("User (~/.freehand/commands)", "用户级（所有项目可用）")]];
+          if (data.can_save_project) {
+            scopeOpts.push(["project", tr("Project (.freehand/commands)", "项目级（仅当前项目）")]);
+          }
+          const scopeSel = select(scopeOpts, data.can_save_project ? editing.scope : "user",
+            (v) => { editing.scope = v; });
+          const bodyField = field(tr("Prompt body (supports $ARGUMENTS)", "指令正文（支持 $ARGUMENTS 占位符）"),
+            editing.body, "textarea");
+          bodyField.input.rows = 7;
+          const insertArg = button(tr("Insert $ARGUMENTS", "插入 $ARGUMENTS"), () => {
+            const inp = bodyField.input;
+            const s = inp.selectionStart ?? inp.value.length, e = inp.selectionEnd ?? inp.value.length;
+            inp.value = inp.value.slice(0, s) + "$ARGUMENTS" + inp.value.slice(e);
+            inp.focus();
+            updatePreview();
+          });
+          const sampleIn = textBox(editing.sample || "", "text",
+            tr("Sample arguments for preview…", "输入示例参数预览展开效果…"));
+          const previewPre = el("pre", "mcp-call-out");
+          const updatePreview = () => {
+            const raw = bodyField.input.value;
+            const args = sampleIn.value.trim();
+            const out = raw.includes("$ARGUMENTS") ? raw.replaceAll("$ARGUMENTS", args).trim()
+              : (args ? `${raw.trimEnd()}\n\n${args}` : raw.trim());
+            previewPre.textContent = out || tr("(empty)", "（空）");
+          };
+          bodyField.input.addEventListener("input", updatePreview);
+          sampleIn.addEventListener("input", updatePreview);
+          updatePreview();
+          form.append(
+            heading(editing.name ? `/${editing.name}` : tr("New slash command", "新建斜杠指令"),
+              insertArg,
+              button(tr("Close", "关闭"), () => { editing = null; draw(); }, "quiet-btn")),
+            card(tr("Command name", "指令名（不含 /）"),
+              tr("Letters, digits, _ and - (e.g. commit, fix-test).", "仅支持小写字母、数字、_ 和 -。"), nameIn),
+            card(tr("Scope", "作用域"), "", scopeSel),
+            card(tr("Description", "说明"), "", descIn),
+            bodyField.wrap,
+            card(tr("Expansion preview", "参数展开预览"), "", sampleIn),
+            previewPre,
+            actions("", button(tr("Cancel", "取消"), () => { editing = null; draw(); }),
+              button(tr("Save command", "保存指令"), async () => {
+                data = await post("command-ui", {
+                  ...loc, operation: "save", scope: scopeSel.value, name: nameIn.value,
+                  description: descIn.value, body: bodyField.input.value,
+                });
+                editing = null;
+                if (typeof loadCommands === "function") void loadCommands();
+                draw();
+                toast(tr("Slash command saved", "快捷指令已保存"));
+              }, "ink")),
+          );
+          nodes.push(form);
+        }
+
+        const filtered = (data.items || []).filter((c) => {
+          if (scope !== "all" && c.scope !== scope) return false;
+          if (query && !(`${c.name} ${c.description || ""}`.toLowerCase().includes(query))) return false;
+          return true;
+        });
+        if (!filtered.length) {
+          nodes.push(el("div", "card empty", tr("No commands match. Pick a template or create one.",
+            "暂无匹配的快捷指令。可套用模板或新建一条。")));
+        } else {
+          for (const cmd of filtered) {
+            const scopeTag = el("span", `mcp-badge ${cmd.scope === "project" ? "http" : ""}`,
+              cmd.scope === "project" ? tr("Project", "项目")
+                : cmd.scope === "builtin" ? tr("Built-in", "内置") : tr("User", "用户"));
+            const useBtn = button(tr("Use in input", "填入输入框"), () => {
+              if (dialog.open) dialog.close();
+              setInput(`/${cmd.name} `);
+              grow();
+              input.focus();
+            });
+            const controls = [scopeTag, useBtn];
+            if (cmd.editable) {
+              controls.push(button(tr("Edit", "编辑"), () => {
+                showTemplates = false;
+                editing = { name: cmd.name, scope: cmd.scope, description: cmd.description || "",
+                  body: cmd.body || "", sample: "" };
+                draw();
+              }));
+              controls.push(button(tr("Remove…", "移除…"), async () => {
+                if (await danger("Remove slash command?", `/${cmd.name}`, "Remove")) {
+                  data = await post("command-ui", { ...loc, operation: "delete", scope: cmd.scope, name: cmd.name });
+                  if (typeof loadCommands === "function") void loadCommands();
+                  draw();
+                  toast(tr(`/${cmd.name} removed`, `已移除 /${cmd.name}`));
+                }
+              }, "danger"));
+            } else {
+              controls.push(button(tr("Copy to user", "复制为自定义"), () => {
+                showTemplates = false;
+                editing = { name: `${cmd.name}-custom`, scope: "user", description: cmd.description || "",
+                  body: cmd.body || "", sample: "" };
+                draw();
+              }));
+            }
+            nodes.push(card(`/${cmd.name}`, cmd.description || short(cmd.path || ""), ...controls));
+          }
+        }
+        body.replaceChildren(...nodes);
+      };
+      draw();
     },
     async hooks(body) {
       let data = await request("safety-hooks");
