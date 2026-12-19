@@ -3,7 +3,7 @@
 用中文描述任务，让 AI 在本机改文件、跑测试，再在同一窗口逐行查看改动。
 支持 **14 家国内常用模型服务商预设**、自建 OpenAI 兼容网关，以及 Ollama / LM Studio 本地模型。
 
-**[下载 Windows x64 · 23 MiB][zip]** · [v0.1.5-plus.4][release] · [SHA-256][hash] · [快速开始](#快速开始) · [English](#english)
+**[下载 Windows x64 · 23 MiB][zip]** · [v0.1.5-plus.5][release] · [SHA-256][hash] · [快速开始](#快速开始) · [English](#english)
 
 **下载体积缩小约 88%**。上版 ZIP 为 196.3 MiB，新版约 23.1 MiB，解压后约 73.6 MiB。
 新版用 C# 原生窗口和 Windows 的 WebView2 显示工作台，包内只带一套 Python 3.12，无需另装 Python 或 Node.js。
@@ -30,6 +30,9 @@
 - **Token 消耗与人民币（¥）费用统计**：在 **设置 → 用量** 支持 `¥ 人民币 / $ 美元 / 双币` 切换、自定义美元兑人民币汇率、内置国产模型人民币单价表与自定义模型单价、缓存命中率与按模型明细表，以及账单 CSV 导出。
 - **系统托盘与自动更新**：支持关闭窗口最小化到托盘后台驻留、未读回复托盘提示与快捷菜单，以及 Windows 安装版自动更新 / 便携版新版本检测与通道切换（预览版 / 稳定版）。
 - **MCP 与 Skills 图形化管理**：可视化管理 Stdio / HTTP MCP 服务，内置 8 个常用预设模板、动态环境变量/请求头编辑器、Claude / Cursor `mcpServers` JSON 导入导出、工具 Schema 查看与在线试运行；Skills 支持用户/项目技能筛选、启停开关、模板库与 Markdown 实时预览。
+- **离线语音输入 & 原生区域截屏标注**：按需下载约 220 MB 本地 `sherpa-onnx` 中英双语听写包（断网可用、音频不落盘）；内置 Windows 原生多屏区域截屏与悬浮标注栏（红框/箭头/画笔/马赛克打码，默认 `Alt+Shift+S`），确认后直接附入草稿。
+- **本地安全护栏、Hooks 与快捷指令**：设置内可一键启用高危命令拦截护栏、命令试测、飞书/企业微信/钉钉任务完成 Webhook 通知与生命周期脚本 Hooks；新增斜杠指令（Slash Commands）图形化管理与 7 套中文开发模板。
+- **连接容灾、场景配置档、预览拾取与脱敏复盘**：支持连接级备用容灾（`429`/`5xx`/超时自动切换并按实际模型记账）与 1 键场景配置档；Web Preview 支持隔离代理下拾取页面元素与捕获控制台/网络报错入稿；会话菜单支持一键脱敏 Markdown 复盘、PR 摘要及沉淀至 `AGENTS.md`/Skill。
 - **多智能体协作工作台**：在右侧面板打开 **多智能体**，内置「开发 + 审查接力」「多模型并行对比」「架构 → 开发 → 测试流水线」预设与自定义团队，支持并行广播、流水线接力、跨智能体交接（Handoff）与结果汇总对比（Synthesize）。
 
 ## 快速开始
@@ -38,7 +41,7 @@
 > 当前为未签名社区预览版。模型能以你的 Windows 账户权限执行命令，默认没有沙箱，也不会逐条请求确认。
 > 请先用临时目录或仓库副本试用。项目内容可能发给你选择的模型服务，请只连接可信地址。详见[安全说明](docs/security.md)。
 
-1. **打开程序。** 将 [v0.1.5-plus.4 的 ZIP][zip] 完整解压到新文件夹，双击 `FreeHand Plus.exe`。
+1. **打开程序。** 将 [v0.1.5-plus.5 的 ZIP][zip] 完整解压到新文件夹，双击 `FreeHand Plus.exe`。
    需要 Windows 10/11 x64、.NET Framework 4.8 和 [WebView2 运行时][wv2]。如需 Git 面板请安装 [Git for Windows][git]。
    从 Electron 版升级时，先退出旧版托盘程序。会话和连接共用原来的数据目录，托盘和快捷键偏好需单独设置。
 2. **接入模型。** 打开 **设置 → 模型 → 添加连接**，选择服务商预设或自定义接口，填写密钥后点 **获取模型**，选好模型点击 **添加连接**。也可直接点击 **导入配置** 批量导入 JSON。
@@ -123,9 +126,9 @@ The [Windows x64 ZIP][zip] is about 23 MiB, down from 196 MiB. The native C# win
 a new folder and open `FreeHand Plus.exe`. This unsigned community build runs commands with your account
 permissions, without sandboxing or per-command approval. Start with a disposable project and a trusted provider.
 
-[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.4/FreeHand-Plus-0.1.5-plus.4-win-x64.zip
-[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.4/SHA256SUMS.txt
-[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.4
+[zip]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.5/FreeHand-Plus-0.1.5-plus.5-win-x64.zip
+[hash]: https://github.com/sxbg321/FreeHand-Plus/releases/download/v0.1.5-plus.5/SHA256SUMS.txt
+[release]: https://github.com/sxbg321/FreeHand-Plus/releases/tag/v0.1.5-plus.5
 [wv2]: https://developer.microsoft.com/microsoft-edge/webview2/
 [releases]: https://github.com/sxbg321/FreeHand-Plus/releases
 [upstream]: https://github.com/microsoft/FreeHand/tree/v0.1.5

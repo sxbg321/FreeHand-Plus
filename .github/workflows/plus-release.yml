@@ -1,0 +1,81 @@
+name: FreeHand Plus Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*-plus.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plus-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  portable:
+    name: Build and smoke-test Windows WebView2
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Verify tag matches desktop/package.json freehandPlusVersion
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $pkg = Get-Content desktop/package.json -Raw | ConvertFrom-Json
+          $expected = "v$($pkg.freehandPlusVersion)"
+          if ($env:GITHUB_REF_NAME -ne $expected) {
+            Write-Error "Tag $env:GITHUB_REF_NAME does not match freehandPlusVersion $expected"
+            exit 1
+          }
+      - name: Verify bridge isolation and message delivery
+        run: node tests/webview2_bridge.js
+      - name: Build and smoke-test the extracted desktop
+        run: .\desktop\scripts\build-webview2.cmd --smoke
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plus-release-win-x64
+          path: |
+            desktop/dist/FreeHand-Plus-*-win-x64.zip
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    needs: portable
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'sxbg321/FreeHand-Plus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: plus-release-win-x64
+          path: release-assets
+      - name: Create or upload GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          assets=(release-assets/FreeHand-Plus-*-win-x64.zip release-assets/SHA256SUMS.txt)
+          test "${#assets[@]}" -eq 2 || { echo "Expected ZIP and SHA256SUMS.txt"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --verify-tag \
+              --title "FreeHand Plus $TAG" \
+              --generate-notes
+          fi
