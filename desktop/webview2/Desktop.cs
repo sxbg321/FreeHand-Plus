@@ -18,6 +18,7 @@ internal sealed partial class Host
 
     private readonly NotifyIcon tray = new NotifyIcon();
     private bool hotkey;
+    private bool captureHotkey;
     private int unread;
     private string noticeId;
     private bool updating;
@@ -64,6 +65,7 @@ internal sealed partial class Host
             items.Clear();
             items.Add(Visible ? Tr("Hide", "隐藏窗口") : Tr("Show", "显示窗口"), null, (a, b) => Toggle());
             items.Add(Tr("New conversation", "新建对话"), null, (a, b) => Command("new"));
+            items.Add(Tr("Snip screen to draft", "区域截屏入稿"), null, (a, b) => TriggerGlobalCapture());
             items.Add(Tr("Settings", "设置"), null, (a, b) => Command("settings"));
             items.Add(Tr("Check for updates", "检查更新"), null, async (a, b) => {
                 Reveal();
@@ -80,6 +82,7 @@ internal sealed partial class Host
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0312 && m.WParam.ToInt32() == 1) Toggle();
+        else if (m.Msg == 0x0312 && m.WParam.ToInt32() == 2) TriggerGlobalCapture();
         else base.WndProc(ref m);
     }
 
@@ -87,10 +90,15 @@ internal sealed partial class Host
     {
         if (Smoke != null) return;
         UnregisterHotKey(Handle, 1);
+        UnregisterHotKey(Handle, 2);
         string key = prefs.Text("globalToggleShortcut", "Alt+Space");
         hotkey = key == "Alt+Space" ? RegisterHotKey(Handle, 1, 0x4001, 32)
             : key == "Ctrl+Alt+F" ? RegisterHotKey(Handle, 1, 0x4003, 70)
             : key == "Ctrl+Shift+Space" && RegisterHotKey(Handle, 1, 0x4006, 32);
+        string cap = prefs.Text("captureShortcut", "Alt+Shift+S");
+        captureHotkey = cap == "Alt+Shift+S" ? RegisterHotKey(Handle, 2, 0x4005, 83)
+            : cap == "Ctrl+Shift+A" ? RegisterHotKey(Handle, 2, 0x4006, 65)
+            : cap == "Ctrl+Alt+S" && RegisterHotKey(Handle, 2, 0x4003, 83);
     }
 
     private object Preferences(Map patch)
@@ -100,22 +108,27 @@ internal sealed partial class Host
             string key = patch.Text("globalToggleShortcut");
             if (key != "" && key != "Alt+Space" && key != "Ctrl+Alt+F" && key != "Ctrl+Shift+Space")
                 throw new ArgumentException();
+            string cap = patch.Text("captureShortcut");
+            if (cap != "" && cap != "Alt+Shift+S" && cap != "Ctrl+Shift+A" && cap != "Ctrl+Alt+S")
+                throw new ArgumentException();
             if (patch.ContainsKey("updateChannel") && patch.Text("updateChannel") != "stable"
                 && patch.Text("updateChannel") != "preview") throw new ArgumentException();
             foreach (var item in patch)
             {
                 bool flag = item.Key == "minimizeToTray" || item.Key == "autoCheckUpdates";
-                bool text = item.Key == "globalToggleShortcut" || item.Key == "updateChannel";
+                bool text = item.Key == "globalToggleShortcut" || item.Key == "captureShortcut"
+                    || item.Key == "updateChannel";
                 if (!(flag && item.Value is bool || text && item.Value is string)) throw new ArgumentException();
             }
             foreach (var item in patch) prefs[item.Key] = item.Value;
             Data.Write(Settings, prefs);
-            if (patch.ContainsKey("globalToggleShortcut")) ApplyHotkey();
+            if (patch.ContainsKey("globalToggleShortcut") || patch.ContainsKey("captureShortcut")) ApplyHotkey();
         }
         return new {
             minimizeToTray = prefs.Flag("minimizeToTray", true),
             autoCheckUpdates = prefs.Flag("autoCheckUpdates", true),
             globalToggleShortcut = prefs.Text("globalToggleShortcut", "Alt+Space"), globalShortcutActive = hotkey,
+            captureShortcut = prefs.Text("captureShortcut", "Alt+Shift+S"), captureShortcutActive = captureHotkey,
             platform = "win32", version = VersionName, updateChannel = prefs.Text("updateChannel", "preview")
         };
     }
@@ -149,6 +162,7 @@ internal sealed partial class Host
                 switch (method)
                 {
                     case "voice": result = await Voice(text); break;
+                    case "captureScreen": result = CaptureScreen(); break;
                     case "lastFolder": result = Folder; break;
                     case "focusFolder": await FocusFolder(text); break;
                     case "rememberFolder":

@@ -34,6 +34,8 @@
     platform: "win32",
     voice: action => action === "record" && !navigator.userActivation.isActive
       ? Promise.resolve({ cancelled: true }) : call("voice", action),
+    captureScreen: () => !navigator.userActivation.isActive
+      ? Promise.resolve({ cancelled: true }) : call("captureScreen"),
     pickFolder: () => call("pickFolder"),
     focusFolder: folder => call("focusFolder", folder),
     lastFolder: () => call("lastFolder"),

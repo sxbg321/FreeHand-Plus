@@ -101,6 +101,7 @@ internal sealed partial class Host : Form
             updates.Dispose();
             deadline.Dispose();
             UnregisterHotKey(Handle, 1);
+            UnregisterHotKey(Handle, 2);
             tray.Dispose();
         };
         Activated += (s, e) => { tray.Text = Text; unread = 0; };

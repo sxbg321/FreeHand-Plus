@@ -4671,6 +4671,30 @@
               : tr("Selected shortcut is busy in another app.", "当前快捷键可能已被其他软件占用，可换用其他组合。"))
             : tr("Summon or hide Freehand from any app.", "在任意应用中一键唤出或隐藏 Freehand 窗口。");
           help.push(card(tr("Global shortcut", "全局唤起快捷键"), keyNote, globalKey));
+          if (dp.captureShortcut !== undefined) {
+            const capKey = select([
+              ["", tr("Off", "关闭")],
+              ["Alt+Shift+S", "Alt+Shift+S"],
+              ["Ctrl+Shift+A", "Ctrl+Shift+A"],
+              ["Ctrl+Alt+S", "Ctrl+Alt+S"],
+            ], dp.captureShortcut || "", async (value) => {
+              const updated = await desktop.setDesktopPrefs({ captureShortcut: value });
+              if (!value) toast(tr("Global snip shortcut disabled", "已关闭全局截屏快捷键"));
+              else if (updated.captureShortcutActive) toast(tr(`Global snip shortcut set: ${value}`,
+                `全局截屏快捷键已启用：${value}`));
+              else toast(tr(`Could not register ${value} (already in use by another app)`,
+                `${value} 已被其他应用占用，请换用其他组合键`));
+            });
+            capKey.setAttribute("aria-label", tr("Global snip shortcut", "全局截屏快捷键"));
+            const capNote = dp.captureShortcut
+              ? (dp.captureShortcutActive
+                ? tr("Snip, annotate/mosaic, and attach directly to draft.",
+                  "随时框选截屏、红框/箭头标注或马赛克打码并直传草稿（已生效）。")
+                : tr("Selected snip shortcut is busy in another app.",
+                  "当前截屏快捷键已被其他软件占用，可换用其他组合。"))
+              : tr("Trigger region screenshot and annotation from any app.", "在任意界面一键区域截屏并标注入稿。");
+            help.push(card(tr("Global snip shortcut", "全局截屏快捷键"), capNote, capKey));
+          }
           const channel = select([["preview", tr("Preview", "预览版")], ["stable", tr("Stable", "稳定版")]],
             dp.updateChannel || "preview", async (value) => {
               await desktop.setDesktopPrefs({ updateChannel: value });

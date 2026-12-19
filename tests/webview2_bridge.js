@@ -28,6 +28,7 @@ async function check() {
   const bridge = documentBridge(origin, "/");
   assert.ok(Object.isFrozen(bridge));
   assert.equal((await bridge.voice("record")).cancelled, true);
+  assert.equal((await bridge.captureScreen()).cancelled, true);
   assert.equal(calls.length, 0);
   const file = { name: "报告.pdf" };
   const folder = bridge.pickFolder(), attachment = bridge.resolvePath(file);
@@ -44,6 +45,10 @@ async function check() {
   assert.equal(calls.at(-1).value, "record");
   deliver({ id: calls.at(-1).id, value: { text: "中文" } });
   assert.equal((await voice).text, "中文");
+  const snip = bridge.captureScreen();
+  assert.equal(calls.at(-1).method, "captureScreen");
+  deliver({ id: calls.at(-1).id, value: { name: "snip.png", data: "iVBORw==" } });
+  assert.equal((await snip).name, "snip.png");
   const focused = bridge.focusFolder("D:/工作");
   assert.equal(calls.at(-1).method, "focusFolder");
   assert.equal(calls.at(-1).value, "D:/工作");
