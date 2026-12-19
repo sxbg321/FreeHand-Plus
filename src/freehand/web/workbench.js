@@ -4506,7 +4506,81 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
+  async function openRecap(sid) {
+    if (!sid) { toast(tr("Open a conversation first.", "请先打开一个会话。")); return; }
+    let mode = "recap", redact = true, redactPaths = true, current = null;
+    await openDialog((box, done) => {
+      const tabs = seg([
+        ["recap", tr("Technical Recap", "技术复盘")],
+        ["pr", tr("PR Summary", "PR 摘要")],
+        ["agents", tr("AGENTS.md Draft", "沉淀到 AGENTS.md")],
+        ["skill", tr("Skill Draft", "转为 Skill")],
+      ], mode, (v) => { mode = v; void refresh(); });
+      const redactSw = toggle(redact, (on) => { redact = on; void refresh(); },
+        tr("Redact secrets & tokens", "脱敏密钥与 Token"));
+      const pathsSw = toggle(redactPaths, (on) => { redactPaths = on; void refresh(); },
+        tr("Redact local paths", "脱敏本机路径"));
+      const meta = el("p", "lede");
+      const editorBox = el("textarea", "ma-task-input");
+      editorBox.rows = 15;
+      editorBox.spellcheck = false;
+      const skillRow = el("div", "guardrail-test-row");
+      const skillName = textBox("", "text", tr("Skill name (e.g. deploy-check)", "技能名称（如 deploy-check）"));
+      skillName.className = "guardrail-test-input";
+      const extraRow = el("div", "row");
+      const refresh = async () => {
+        meta.textContent = tr("Generating…", "正在整理会话复盘…");
+        const lang = document.documentElement.lang === "zh-CN" ? "zh" : "en";
+        current = await request("session-recap", {
+          mode, redact: redact ? "1" : "0", redact_paths: redactPaths ? "1" : "0", lang,
+        }, sid);
+        editorBox.value = current.markdown || "";
+        skillName.value = current.suggested_skill_name || "session-workflow";
+        skillRow.hidden = mode !== "skill";
+        meta.textContent = tr(
+          `${current.stats.files} file(s) · ${current.stats.commands} command(s) · `
+            + `${current.redactions} item(s) redacted · Review and edit before exporting or saving.`,
+          `涉及 ${current.stats.files} 个文件 · ${current.stats.commands} 条命令 · `
+            + `已脱敏 ${current.redactions} 处敏感信息/路径 · 导出或写入前可直接编辑。`);
+        extraRow.replaceChildren(
+          button(tr("Copy Markdown", "复制 Markdown"), () => copy(editorBox.value, tr("Copied", "已复制"))),
+          button(tr("Download .md", "下载 .md"), () => {
+            const blob = new Blob([editorBox.value], { type: "text/markdown;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = el("a"); a.href = url; a.download = current.filename || "freehand-recap.md";
+            a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }),
+          ...(mode === "agents" && current.can_append_agents ? [button(tr("Append to AGENTS.md", "追加到 AGENTS.md"),
+            async () => {
+              const res = await post("session-distill", { operation: "append-agents", content: editorBox.value }, sid);
+              toast(res.created ? tr("Created AGENTS.md", "已创建 AGENTS.md")
+                : tr("Appended to AGENTS.md", "已追加到项目 AGENTS.md"));
+              done(true);
+            }, "ink")] : []),
+          ...(mode === "skill" ? [button(tr("Save as User Skill", "保存为用户技能"), async () => {
+            await post("session-distill", {
+              operation: "save-skill", name: skillName.value, content: editorBox.value,
+            }, sid);
+            if (typeof loadCommands === "function") void loadCommands();
+            toast(tr("Saved as user skill", "已保存为用户技能"));
+            done(true);
+          }, "ink")] : []),
+          button(tr("Close", "关闭"), () => done(null), "quiet-btn"),
+        );
+      };
+      skillRow.append(el("span", "usage-bar-label", tr("Skill slug:", "技能名：")), skillName);
+      skillRow.hidden = true;
+      const optBar = el("div", "usage-billing-bar");
+      optBar.append(
+        el("span", "usage-bar-label", tr("Redact keys", "脱敏密钥")), redactSw,
+        el("span", "usage-bar-label", tr("Redact paths", "脱敏路径")), pathsSw,
+      );
+      box.append(el("h2", "", tr("Session recap & knowledge distill", "会话脱敏复盘与知识沉淀")),
+        tabs, optBar, meta, skillRow, editorBox, extraRow);
+      void refresh();
+    }, "wide");
+  }
+  window.freehandWorkbench = { open, render, feedback, editor, resetModels, recap: openRecap, selected: () => selected,
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),

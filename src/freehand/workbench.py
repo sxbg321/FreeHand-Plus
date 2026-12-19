@@ -545,6 +545,13 @@ class Workbench:
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)],
                     **({"shells": shells} if shells else {})}
+        if action == "session-recap":
+            from freehand import recap
+            mode = str(data.get("mode") or "recap")
+            redact = str(data.get("redact", "1")) != "0"
+            redact_paths = str(data.get("redact_paths", "1")) != "0"
+            lang = str(data.get("lang") or "zh")
+            return recap.build_recap(c.dir, mode=mode, redact=redact, redact_paths=redact_paths, lang=lang)
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
             require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")
@@ -721,6 +728,15 @@ class Workbench:
             from freehand import commands_ui
             return commands_ui.preview_command(str(data.get("body") or ""), str(data.get("arguments") or ""),
                                                str(data.get("description") or ""))
+        if action == "session-distill":
+            from freehand import recap
+            op = str(data.get("operation") or "")
+            if op == "append-agents":
+                _, cwd = self.context(data)
+                return recap.append_agents_md(cwd, str(data.get("content") or ""))
+            if op == "save-skill":
+                return recap.save_distilled_skill(str(data.get("name") or ""), str(data.get("content") or ""))
+            raise WorkbenchError("Unknown distill operation.")
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
             path = session.settings_path()

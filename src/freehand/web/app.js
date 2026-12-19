@@ -3287,6 +3287,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
+      ["Recap & distill knowledge…", () => { void window.freehandWorkbench?.recap?.(id); }],
     ])],
     "-",
     ["Delete", () => deleteSession(id, title), "danger"],

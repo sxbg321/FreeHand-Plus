@@ -515,6 +515,7 @@
     "Commands": "快捷指令",
     "Reusable /slash prompt templates saved as Markdown files, with $ARGUMENTS expansion.":
       "以 Markdown 保存的可复用 /斜杠指令模板，支持 $ARGUMENTS 参数展开。",
+    "Recap & distill knowledge…": "脱敏复盘与知识沉淀…",
   });
   patterns.push(
     [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
