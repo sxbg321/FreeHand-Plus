@@ -20,7 +20,9 @@ def voice(tmp_path, isolated_home, page):
         platform: "win32", onCommand(fn) { listeners.push(fn); },
         async voice(action) {
           calls.push(action);
-          if (action === "status") return { ready: installed, partial: installed, microphone: window.device };
+          if (action === "status") return {
+            ready: installed, partial: installed, upgrade: Boolean(window.upgradeVoice), microphone: window.device,
+          };
           if (action === "record" || action === "download")
             return new Promise(resolve => { window.resolveVoice = resolve; });
           if (action === "finish" || action === "cancel") resolveVoice({done: true, text: "中英 API"});
@@ -43,7 +45,8 @@ def test_voice_pack_requires_confirmation_and_never_starts_after_install(voice):
     click(p, "#voice")
     p.wait_for("document.querySelector('dialog.voice-pack[open]') !== null")
     assert p.eval("calls.every(x => x === 'status')")
-    assert "220 MB" in p.eval("dialog.textContent")
+    assert "260 MB" in p.eval("dialog.textContent")
+    assert "SenseVoice" in p.eval("dialog.textContent")
     click(p, ".voice-pack .ink")
     p.wait_for("calls.includes('download')")
     p.eval("voiceEvent({current: 22, total: 100})")
@@ -102,3 +105,16 @@ def test_no_microphone_or_failed_recording_keeps_draft(voice):
     p.eval("resolveVoice({error: 'microphone'})")
     p.wait_for("!freehandVoice.active() && !$('notice').hidden")
     assert p.eval("input.value") == "未发草稿"
+
+
+def test_voice_upgrade_prompt_for_legacy_v1_pack(voice):
+    p = voice
+    p.eval("window.upgradeVoice = true; freehandLanguage('zh')")
+    click(p, "#voice")
+    p.wait_for("document.querySelector('dialog.voice-pack[open]') !== null")
+    text = p.eval("dialog.textContent")
+    assert "SenseVoice" in text and "240 MB" in text and "更新语音包" in text
+    assert p.eval("document.querySelector('.voice-pack .ink').textContent") == "更新语音包"
+    assert p.eval("Boolean(document.querySelector('.voice-pack .danger'))")
+    click(p, ".voice-pack .btn:not(.danger):not(.ink)")
+    p.wait_for("!dialog.open")

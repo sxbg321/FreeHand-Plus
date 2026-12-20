@@ -37,22 +37,33 @@
 
   async function manage(pack) {
     if (session || progress) return;
-    const { ready, partial, microphone } = pack || await desktop.voice("status");
+    const { ready, partial, upgrade, microphone } = pack || await desktop.voice("status");
     const choice = await openDialog((box, done) => {
       const row = el("div", "row");
+      const statusText = ready
+        ? tr("Voice pack installed. You can dictate without an internet connection.", "语音包已安装，可断网使用。")
+        : upgrade
+          ? tr("Voice engine upgraded to SenseVoice + Silero VAD (eliminates duplicate characters, improves "
+              + "accuracy and adds punctuation). Download ~240 MB to update; the previous pack is removed "
+              + "automatically.",
+            "语音引擎已升级为 SenseVoice + Silero VAD（消除重复字、大幅降低错别字并自动加标点），需更新约 240 MB，"
+              + "完成后自动清理旧版语音包。")
+          : tr("Download the engine and model once (about 260 MB).", "首次使用需下载语音引擎和模型，共约 260 MB。");
       box.append(el("h2", "", tr("Offline voice input", "离线语音输入")),
-        el("p", "", tr("Chinese + English · sherpa-onnx · Zipformer", "中英双语 · sherpa-onnx · Zipformer")),
-        el("p", "", ready ? tr("Voice pack installed. You can dictate without an internet connection.",
-          "语音包已安装，可断网使用。") : tr("Download the engine and model once (about 220 MB).",
-          "首次使用需下载语音引擎和模型，共约 220 MB。")),
+        el("p", "", tr("Chinese + English · SenseVoice + Silero VAD · Auto-punctuation",
+          "中英双语 · SenseVoice + Silero VAD · 自动标点")),
+        el("p", "", statusText),
         el("p", "", tr("Audio is processed locally and never saved. Review the draft before sending.",
           "录音只在本机处理，不保存音频。识别结果会填入草稿，由你确认后发送。")));
       if (microphone === false) box.append(el("p", "", errorMessage("device")));
       box.append(row);
-      if (partial) row.append(button(tr("Remove…", "移除…"), "btn danger", () => done("remove")));
+      if (partial || upgrade) row.append(button(tr("Remove…", "移除…"), "btn danger", () => done("remove")));
       row.append(button(ready ? tr("Done", "完成") : tr("Cancel", "取消"), "btn", () => done(null)));
-      if (!ready) row.append(button(partial ? tr("Resume", "继续下载") : tr("Download", "下载语音包"),
-        "btn ink", () => done("download")));
+      if (!ready) {
+        const label = partial ? tr("Resume", "继续下载")
+          : upgrade ? tr("Update", "更新语音包") : tr("Download", "下载语音包");
+        row.append(button(label, "btn ink", () => done("download")));
+      }
     }, "voice-pack");
     if (choice === "remove" && await confirmDialog(tr("Remove voice pack?", "移除本地语音包？"),
       tr("You can download it again at any time.", "移除后可随时重新下载，已保存的会话不受影响。"),

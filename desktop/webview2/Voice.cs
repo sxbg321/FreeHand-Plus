@@ -25,11 +25,18 @@ internal sealed partial class Host
 
     private async Task<object> Voice(string action)
     {
-        string root = Path.Combine(Profile, "voice-zh-en-v1");
-        if (action == "status") return new {
-            ready = File.Exists(Path.Combine(root, "ready")), partial = Directory.Exists(root),
-            microphone = waveInGetNumDevs() > 0
-        };
+        string root = Path.Combine(Profile, "voice-zh-en-v2");
+        string legacy = Path.Combine(Profile, "voice-zh-en-v1");
+        if (action == "status")
+        {
+            bool ready = File.Exists(Path.Combine(root, "ready"));
+            return new {
+                ready = ready,
+                partial = Directory.Exists(root),
+                upgrade = !ready && Directory.Exists(legacy),
+                microphone = waveInGetNumDevs() > 0
+            };
+        }
         if (action == "cancel") { CancelVoice(); return null; }
         if (action == "finish")
         {
