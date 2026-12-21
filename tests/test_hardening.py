@@ -20,7 +20,7 @@ import pytest
 from fakes import FakeResponses, call, make_session, say, transcript
 from freehand import cli, hooks, mcp, server, session, stats
 from freehand.runtime import agent as runtime
-from freehand.runtime import shellenv, wsclient
+from freehand.runtime import filelock, shellenv, wsclient
 from freehand.snapshots import Snapshots
 
 
@@ -392,7 +392,6 @@ def test_gc_keeps_a_recent_snapshot_of_a_missing_workdir_and_the_trace_of_a_tras
 
 @pytest.mark.parametrize("has_lock_file", [True, False], ids=["ran", "never-ran"])
 def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, isolated_home, monkeypatch):
-    import fcntl
     folder = session.create(None, interactive=True)
     lock = folder / ".state" / "session.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -403,13 +402,11 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
     real_move = shutil.move
 
     def move(src, dst):
-        with open(lock, "a+") as f:                               # what a turn starting in another Freehand does
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with filelock.lock(lock, blocking=False):
                 held.append(False)
-                fcntl.flock(f, fcntl.LOCK_UN)
-            except BlockingIOError:
-                held.append(True)
+        except BlockingIOError:
+            held.append(True)
         return real_move(src, dst)
 
     monkeypatch.setattr(shutil, "move", move)

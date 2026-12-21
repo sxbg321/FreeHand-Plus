@@ -9,8 +9,10 @@ from typing import Iterator
 if os.name == "nt":
     import ctypes
     import hashlib
+    import threading
     from ctypes import wintypes
 
+    _owned = threading.local()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
     kernel.CreateMutexW.restype = wintypes.HANDLE
@@ -28,6 +30,10 @@ def lock(path: Path, *, blocking: bool = True, probe: bool = False) -> Iterator[
     if os.name == "nt":
         # A named mutex releases on process exit and keeps no handle inside a session being moved to Trash.
         key = hashlib.sha256(os.path.normcase(path.resolve()).encode("utf-8")).hexdigest()
+        # Windows mutexes are recursive. A second writer or probe on this thread must still see a busy session.
+        owned = vars(_owned)
+        if not blocking and key in owned:
+            raise BlockingIOError("This thread already holds this lock.")
         handle = kernel.CreateMutexW(None, False, "Local\\Freehand-" + key)
         if not handle:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -37,9 +43,13 @@ def lock(path: Path, *, blocking: bool = True, probe: bool = False) -> Iterator[
                 raise BlockingIOError("Another Freehand process holds this lock.")
             if result not in (0, 0x80):  # acquired, including recovery after a previous process exited
                 raise ctypes.WinError(ctypes.get_last_error())
+            owned[key] = owned.get(key, 0) + 1
             try:
                 yield
             finally:
+                owned[key] -= 1
+                if not owned[key]:
+                    del owned[key]
                 kernel.ReleaseMutex(handle)
         finally:
             kernel.CloseHandle(handle)
