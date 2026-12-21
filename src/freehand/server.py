@@ -38,6 +38,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
+from freehand.plus import gittools
 from freehand.preview_proxy import PreviewProxies
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -475,6 +476,7 @@ class Hub:
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
         return {"version": __version__, "message_modes": ["steer", "queue"],
+                "offer_mingit": gittools.offer_install(),
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "image_input_max": attachments.INPUT_MAX, "image_max_bytes": attachments.budget(fresh),

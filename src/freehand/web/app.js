@@ -3625,6 +3625,7 @@ function welcome(still = false) {
     else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
+    if (view.overview.offer_mingit) window.freehandGitTools?.offer(box);
   }
   return box;
 }
@@ -5424,7 +5425,11 @@ function drawChanges(preserve = true) {
   const old = preserve && [...pane.querySelectorAll(".d-file")].find((n) => n.getBoundingClientRect().bottom > top);
   const anchor = old ? { path: old.dataset.path, y: old.getBoundingClientRect().top } : null;
   const body = [];
-  if (data.off) body.push(panelEmpty("pencil", "Changes are not tracked here", data.off));
+  if (data.off) {
+    const empty = panelEmpty("pencil", "Changes are not tracked here", data.off);
+    if (data.missing_git && view.overview?.offer_mingit) window.freehandGitTools?.offer(empty);
+    body.push(empty);
+  }
   else if (!data.files.length) body.push(panelEmpty("pencil", commit ? "Nothing changed" : "No changes yet",
     "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
       + "here, to review before you keep it.")));
@@ -5532,7 +5537,11 @@ const undo = guard(async () => {
   if (!view.session || !view.state) { toast("no session yet"); return; }
   if (view.state.busy) { toast("this waits until the model is done"); return; }
   const data = await api(at("changes"));
-  if (data.off) { notice(data.off); return; }
+  if (data.off) {
+    if (data.missing_git && await window.freehandGitTools?.forUndo()) return;
+    notice(data.off);
+    return;
+  }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
   const verbs = { A: "remove ", M: "restore", D: "restore" };
   const lines = data.files.map((f) => `${verbs[f.status] || f.status}  ${f.path}`);

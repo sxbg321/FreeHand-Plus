@@ -17,6 +17,7 @@ import hashlib
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -99,6 +100,7 @@ class Snapshots:
         self.workdir = workdir
         self.disabled: str | None = None
         self._permanent_disabled = False
+        self.missing_git = False
         self._consecutive_timeouts = 0
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
@@ -163,6 +165,7 @@ class Snapshots:
                     env=env)
             except FileNotFoundError:
                 self._permanent_disabled = True
+                self.missing_git = True
                 raise SnapshotError("git is not installed") from None
             except subprocess.TimeoutExpired:
                 if self._flocked:
@@ -202,14 +205,16 @@ class Snapshots:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
-                                 text=True, timeout=TIMEOUT_S, env=env)
+                                 encoding="utf-8", errors="replace", timeout=TIMEOUT_S, env=env)
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
         objects = (self.workdir / common).resolve() / "objects" if common else None
         if objects and objects.is_dir() and objects.resolve() != (self.git_dir / "objects").resolve():
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
-            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
+            # Git splits alternates on LF alone. A Windows CR would become part of the object directory name.
+            alternates = self.git_dir / "objects" / "info" / "alternates"
+            alternates.write_bytes((str(objects) + "\n").encode("utf-8"))
 
     def _has_commit(self, path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -262,7 +267,10 @@ class Snapshots:
     def checkpoint(self, label: str) -> str | None:
         """Record the files as they are before a turn. Returns the commit, or None when undo is unavailable."""
         if self._permanent_disabled:
-            return None
+            # Git can arrive while a session is open (FreeHand Plus downloads it on request): undo comes back.
+            if not (self.missing_git and shutil.which(GIT[0])):
+                return None
+            self._permanent_disabled = self.missing_git = False
         try:
             commit = self._commit(f"before: {label[:200]}")
         except SnapshotTimeout as exc:

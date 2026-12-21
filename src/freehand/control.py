@@ -960,7 +960,8 @@ class Controller:
         last message, which is what undo() would put back."""
         self._wait_snapshot()
         if self.snaps.disabled:
-            return {"off": self.snaps.disabled, "files": [], "patch": "", "label": ""}
+            return {"off": self.snaps.disabled, "missing_git": self.snaps.missing_git,
+                    "files": [], "patch": "", "label": ""}
         label = ""
         if commit is None:
             entries = self.snaps.entries()

@@ -1,13 +1,63 @@
 """Real-browser E2E smoke test covering all new FreeHand Plus workbench panels and dialogs."""
 from __future__ import annotations
 
+import os
+import shutil
+
 from freehand import connections
+from freehand.plus import gittools
+import test_gittools
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
 
 chrome_page = e2e.chrome_page
 client = wb.client
+pinned = test_gittools.pinned
+
+
+def test_mingit_for_undo_from_dialog_to_updated_settings(pinned, client, chrome_page, monkeypatch):
+    sid = wb.create(client)
+    original = shutil.which
+
+    def which(name, *args, **kwargs):
+        if name != "git":
+            return original(name, *args, **kwargs)
+        if gittools.installed() and os.environ["PATH"].split(os.pathsep)[0] == str(gittools.bin_dir()):
+            return str(gittools.bin_dir() / "git.exe")
+        return None
+
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(gittools, "_version", lambda git: "git version test")
+    monkeypatch.setattr(gittools, "INSTALLER", gittools.Installer(sources=()))
+    gittools.tools_dir().mkdir(parents=True)
+    (gittools.tools_dir() / gittools.ARCHIVE).write_bytes(pinned)
+    snaps = client.hub.controller(sid).snaps
+    snaps.disabled = "undo is off for this session: git is not installed"
+    snaps.missing_git = True
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("void undo()")
+    page.wait_for("Boolean(document.querySelector('dialog.git-tools[open] .ink'))")
+    assert not gittools.installed()
+    page.eval("dialog.close()")
+    page.wait_for("!dialog.open")
+    page.eval("void openSettings('about')")
+    page.wait_for("Boolean(dialog.querySelector('.manage-git'))")
+    page.eval("dialog.querySelector('.manage-git').click()")
+    page.wait_for("Boolean(document.querySelector('dialog.git-tools.stacked .ink'))")
+    page.eval("document.querySelector('dialog.git-tools.stacked .ink').click()")
+    page.wait_for("dialog.textContent.includes('git version test') && !document.querySelector('dialog.stacked')")
+    assert gittools.installed()
+    page.eval("dialog.querySelector('.manage-git').click()")
+    page.wait_for("Boolean(document.querySelector('dialog.git-tools.stacked .danger'))")
+    page.eval("document.querySelector('dialog.git-tools.stacked .danger').click()")
+    page.wait_for("Boolean(document.querySelector('dialog.stacked:not(.git-tools) .danger'))")
+    page.eval("document.querySelector('dialog.stacked .danger').click()")
+    page.wait_for("!dialog.textContent.includes('git version test') && Boolean(dialog.querySelector('.manage-git'))")
+    assert not gittools.installed()
+    assert not page.exceptions
 
 
 def test_plus_features_ui_flows_without_exceptions(client, chrome_page):

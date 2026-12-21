@@ -1051,7 +1051,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
         row(True, "git", ver)
     else:
-        row(None, "git", "not found (/undo snapshots disabled)")
+        row(None, "git", "not found (/undo snapshots disabled)" if os.name != "nt"
+            else "not found (/undo snapshots disabled; download it in the app: Settings → About)")
     # 2. Shell
     shell_bin = shutil.which("bash") or shutil.which("sh")
     row(bool(shell_bin), "shell", shell_bin or "neither bash nor sh found on PATH")
@@ -1363,6 +1364,8 @@ def main(argv: list[str] | None = None) -> int:
     except session.SettingsError as exc:             # going on would mean the defaults, and writing over the file
         print(exc, file=sys.stderr)
         return 2
+    from freehand.plus import gittools
+    gittools.activate()          # the Git downloaded for undo on a Windows machine that has none (Settings → About)
     if args.command:
         return int(args.func(args))
     cwd = Path.cwd()

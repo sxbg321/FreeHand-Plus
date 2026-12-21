@@ -1,6 +1,7 @@
 """Per-turn snapshots and /undo."""
 from __future__ import annotations
 
+import os
 import re
 
 import subprocess
@@ -283,7 +284,8 @@ def test_sessions_in_one_folder_share_one_store_and_a_repository_lends_its_objec
     a, b = Snapshots(one, work), Snapshots(two, work)
     assert a.git_dir == b.git_dir and not (one / "snapshots.git").exists()
     assert a.checkpoint("first")
-    assert (a.git_dir / "objects" / "info" / "alternates").read_text().strip() == str((work / ".git" / "objects").resolve())
+    alternates = a.git_dir / "objects" / "info" / "alternates"
+    assert alternates.read_bytes() == (str((work / ".git" / "objects").resolve()) + "\n").encode("utf-8")
     stored = objects_in(a.git_dir)
     assert stored <= 4                                                  # the changed file, a tree, a commit: no copies
     assert b.checkpoint("second session")
@@ -354,18 +356,23 @@ def test_rewind_keeps_edits_to_other_files_when_the_turn_touched_a_name_git_read
     work, sess = tmp_path / "work", tmp_path / "home" / "sessions" / "s1"
     work.mkdir()
     (work / "sub").mkdir()
-    (work / "*.txt").write_text("star0\n")
+    # Windows forbids '*', but a bracket expression is also a Git glob.
+    glob = "[ab].txt" if os.name == "nt" else "*.txt"
+    (work / glob).write_text("star0\n")
+    (work / "a.txt").write_text("a0\n")
     (work / "sub" / "b.txt").write_text("b0\n")
     sess.mkdir(parents=True)
     snaps = Snapshots(sess, work)
     c1 = snaps.checkpoint("turn 1")
-    (work / "*.txt").write_text("star-agent\n")
+    (work / glob).write_text("star-agent\n")
     snaps.finish(c1, snaps.diff(c1, max_chars=0)["to"])
+    (work / "a.txt").write_text("a-human\n")
     (work / "sub" / "b.txt").write_text("b-human\n")
 
     snaps.restore_to(c1, require_end=True)
 
-    assert (work / "*.txt").read_text() == "star0\n"
+    assert (work / glob).read_text() == "star0\n"
+    assert (work / "a.txt").read_text() == "a-human\n"
     assert (work / "sub" / "b.txt").read_text() == "b-human\n"
 
 

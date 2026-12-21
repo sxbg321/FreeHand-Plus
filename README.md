@@ -50,6 +50,20 @@
 
 每个独立对话都有自己的工作文件夹。选择项目文件夹后，命令会直接在该项目内执行。项目需要的编译器、运行时和依赖仍需自行准备。
 
+### 在 Windows 上启用文件撤销（开发版）
+
+已安装 Git 的电脑会优先使用本机版本。没有 Git 时，在首次发送消息前点「启用文件撤销」，
+或进入 **设置 → 关于 → 管理 Git**，确认后下载约 53 MB 的 MinGit。可暂停并继续下载。
+安装只影响 FreeHand 及其子进程，不修改系统 PATH。撤销从安装后的下一轮开始生效，不能补录之前的改动。
+在同一设置页可移除 MinGit。
+
+离线安装可将 [MinGit-2.56.1.2-64-bit.zip][mingit] 原样放到
+`%LOCALAPPDATA%\Freehand Windows\tools\`（自定义数据目录时为 `%FREEHAND_HOME%\tools\`），
+也可在启动前将 `FREEHAND_MINGIT_ZIP` 设为压缩包的完整路径。选择「从离线包安装」后，
+程序会校验大小和 SHA-256，校验失败会停止，不会改用网络下载。
+
+[mingit]: https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip
+
 ### 离线语音输入（WebView2 开发版）
 
 点击发送按钮左边的麦克风，首次确认后下载约 260 MB 的 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)

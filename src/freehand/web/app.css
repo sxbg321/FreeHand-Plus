@@ -630,7 +630,11 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .dictation-status.live::before { content: ""; background: var(--red); width: 8px; height: 8px; border-radius: 50%; }
 .dictation-level { flex: 1; display: flex; gap: 3px; align-items: center; height: 24px; overflow: hidden; }
 .dictation-level i { width: 3px; border-radius: 2px; background: var(--accent); flex: none; height: 3px; }
-.voice-pack progress { display: block; width: 100%; height: 8px; margin: 12px 0; accent-color: var(--accent); }
+.voice-pack progress, .git-tools progress {
+  display: block; width: 100%; height: 8px; margin: 12px 0; accent-color: var(--accent);
+}
+.git-offer { display: flex; justify-content: center; margin-top: 12px; }
+.git-tools .row { flex-wrap: wrap; }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
 #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
 #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);

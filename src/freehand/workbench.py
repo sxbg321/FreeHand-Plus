@@ -551,6 +551,9 @@ class Workbench:
         if action == "safety-hooks":
             from freehand import safety_hooks
             return safety_hooks.overview()
+        if action == "git-tools":
+            from freehand.plus import gittools
+            return gittools.status()
         if action == "commands-ui":
             from freehand import commands_ui
             cwd = None
@@ -672,7 +675,7 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models",
                       "connection-discover", "connection-probe", "limits-install", "mcp-test",
                       "skill-fetch", "safety-webhook-test", "safety-dry-run", "command-preview",
-                      "team", "team-run", "team-stop", "team-handoff"):
+                      "team", "team-run", "team-stop", "team-handoff", "git-tools"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -681,6 +684,9 @@ class Workbench:
         if action == "usage-settings":
             from freehand import pricing
             return pricing.save_usage_settings(data)
+        if action == "git-tools":
+            from freehand.plus import gittools
+            return gittools.mutate(data)
         if action == "connection-probe":
             from freehand.model_probe import probe
             return probe(data)

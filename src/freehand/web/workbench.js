@@ -657,6 +657,11 @@
       await load();
     },
     async git(body, sid) {
+      if (view.overview?.offer_mingit && window.freehandGitTools) {
+        body.replaceChildren(text(tr("Git is not installed.", "尚未安装 Git。")));
+        window.freehandGitTools.offer(body, () => { if (active(body)) open("git"); });
+        return;
+      }
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
@@ -4650,6 +4655,13 @@
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
+      const gitTools = await window.freehandGitTools?.status().catch(() => null);
+      if (!active(body)) return;
+      const gitCard = gitTools?.supported ? card(tr("Git for undo", "Git（撤销功能所需）"),
+        window.freehandGitTools.describe(gitTools), button(tr("Manage Git", "管理 Git"), async () => {
+          await window.freehandGitTools.manage();
+          if (active(body)) await open("health");
+        }, "manage-git")) : card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到")));
       if (desktop?.getDesktopPrefs) {
         if (window.freehandVoice) help.push(card(tr("Offline dictation", "离线语音输入"),
           tr("Chinese and English · sherpa-onnx · Audio stays on this device.",
@@ -4739,7 +4751,7 @@
           `启动于 ${new Date(data.started * 1000).toLocaleString()}`), value(data.busy ? tr("Working", "运行中")
           : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
-        card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
+        gitCard,
         ...(data.shells ? [card(tr("Windows Shell", "Windows 命令行"),
           `PowerShell: ${data.shells.powershell ? tr("Available", "可用") : tr("Not found", "未找到")} · `
           + `Git Bash: ${data.shells.bash ? tr("Available", "可用") : tr("Not found", "未找到")}`,
