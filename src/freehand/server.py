@@ -50,6 +50,9 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 # was started with, so an update on disk does not pair a new page with the old API until the server restarts
 STATIC = {"/" + ("" if p.name == "index.html" else p.name): (p.read_bytes(), TYPES[p.suffix])
           for p in sorted(WEB.iterdir()) if p.suffix in TYPES}
+STATIC.update({"/plus/" + p.name: (p.read_bytes(), TYPES[".js"]) for p in sorted((WEB / "plus").glob("*.js"))})
+
+
 def themed(page: bytes) -> bytes:
     """The page with the chosen theme already on it: the opening animation and the first paint come before the
     script that asks for the settings, and would otherwise be in the system's colours."""

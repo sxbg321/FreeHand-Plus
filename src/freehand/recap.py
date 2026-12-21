@@ -7,7 +7,8 @@ import re
 import time
 from typing import Any
 
-from freehand import export, pricing, session
+from freehand import export, session
+from freehand.plus import pricing
 from freehand.workbench import inside, require
 
 MODES = ("recap", "pr", "agents", "skill")
@@ -362,7 +363,7 @@ def append_agents_md(cwd: Path, content: str) -> dict[str, Any]:
 
 def save_distilled_skill(name: str, content: str) -> dict[str, Any]:
     """Save a distilled Skill draft via the standard mcp_skills manager."""
-    from freehand import mcp_skills
+    from freehand.plus import mcp_skills
     clean_name = str(name or "").strip()
     text = str(content or "").strip()
     require(bool(clean_name) and bool(text), "Skill name and content are required.")

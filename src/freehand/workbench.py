@@ -400,7 +400,7 @@ class Workbench:
     @property
     def multi_agent(self) -> Any:
         if self._multi_agent is None:
-            from freehand.multi_agent import Coordinator
+            from freehand.plus.multi_agent import Coordinator
             self._multi_agent = Coordinator(self.hub)
         return self._multi_agent
 
@@ -424,6 +424,17 @@ class Workbench:
         listed = {str(Path(p["path"]).resolve()) for p in self.hub.projects(self.hub.cwd, limit=10**6)}
         require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
         return None, folder, str(folder)
+
+    def _optional_folder(self, data: dict) -> Path | None:
+        # Settings can be opened before a conversation or after the selected folder disappears.
+        try:
+            if data.get("session"):
+                return self.context(data)[1]
+            if data.get("folder"):
+                return self.place(data)[1]
+        except WorkbenchError:
+            pass
+        return None
 
     def idle_folder(self, cwd: Path, terminals: bool = False) -> None:
         if terminals:
@@ -470,50 +481,8 @@ class Workbench:
                              "partial": cut, "owners": owners})
             return {"items": rows, "free": shutil.disk_usage(auth.home()).free}
         if action in ("usage", "tasks"):
-            from freehand import pricing, ui        # here, not at the top: ui is heavy and imports half the package
-            billing = pricing.usage_settings()
-            rows = []
-            seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
-            for s in self.hub.listed_sessions():
-                row = self.hub.row(s)
-                meta = s.get("meta") or {}
-                row["busy"] = row["busy"] or locked(s["path"])
-                ended = read_json(s["path"] / ".state" / "workbench.json")
-                outcome = ended.get("outcome")
-                state = outcome or meta.get("status", "")
-                if not row["busy"] and meta.get("status") == "running":
-                    state = "interrupted"
-                config = read_json(s["path"] / "config.json")
-                service = ui.service_text(config, str(meta.get("auth") or ""))
-                inp = int(meta.get("input_tokens") or 0)
-                cached = int(meta.get("cached_tokens") or 0)
-                cache_write = int(meta.get("cache_write_tokens") or 0)
-                out = int(meta.get("output_tokens") or 0)
-                model_name = str(config.get("model") or "")
-                cost_usd, cost_cny, cost_known = pricing.compute_cost(
-                    model_name, inp, cached, cache_write, out,
-                    recorded_usd=float(meta.get("cost_usd") or 0),
-                    recorded_known=bool(meta.get("cost_known", True)),
-                    billing=billing,
-                )
-                row.update({"updated": s["updated"], "cost": cost_usd, "cost_cny": cost_cny,
-                            "cost_known": cost_known, "model": model_name,
-                            # a plan is not billed by the token: its cost is what the same use would cost by key
-                            "service": service, "plan": service in ui.PLAN_SERVICES,
-                            "input": inp, "cached": cached, "cache_write": cache_write,
-                            "output": out, "total_tokens": inp + out,
-                            "model_calls": int(meta.get("model_calls") or 0),
-                            "status": state, "seen": seen.get(s["id"], 0),
-                            "summary": str(ended.get("summary") or "") if outcome == state else ""})
-                c = self.hub.controllers.get(s["id"])
-                if row["busy"]:                         # for Activity: since when, and what it is at now
-                    live = (c.agent.meta if c else None) or meta
-                    row.update({"since": (c and (c.asked_at or c.elsewhere_since)) or s.get("asked") or s["updated"],
-                                "doing": c.doing if c and c.busy else None,
-                                "steps": live.get("model_calls", 0), "commands": live.get("bash_calls", 0)})
-                rows.append(row)
-            return {"items": rows, "billing": billing,
-                    "note": "Local session estimates, not a provider bill or remaining subscription quota."}
+            from freehand.plus import usage
+            return usage.overview(self.hub)
         if action == "limits":
             rows = []
             for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up
@@ -533,20 +502,10 @@ class Workbench:
                                  "reasoning_effort": session.DEFAULT_CONFIG["reasoning_effort"]},
                     "providers": ["openai-responses", "openai-chat", "anthropic", "copilot"]}
         if action == "teams":
-            cwd = None
-            if data.get("session"):
-                try:
-                    _, cwd = self.context(data)
-                except WorkbenchError:
-                    cwd = None
-            elif data.get("folder"):
-                try:
-                    _, cwd, _ = self.place(data)
-                except WorkbenchError:
-                    cwd = None
+            cwd = self._optional_folder(data)
             return self.multi_agent.overview(cwd)
         if action == "mcp":
-            from freehand import mcp_skills
+            from freehand.plus import mcp_skills
             return mcp_skills.list_mcp()
         if action == "safety-hooks":
             from freehand import safety_hooks
@@ -556,37 +515,13 @@ class Workbench:
             return gittools.status()
         if action == "commands-ui":
             from freehand import commands_ui
-            cwd = None
-            include_project = False
-            if data.get("session"):
-                try:
-                    _, cwd = self.context(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
-            elif data.get("folder"):
-                try:
-                    _, cwd, _ = self.place(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
+            cwd = self._optional_folder(data)
+            include_project = cwd is not None and session.trust(cwd) is True
             return commands_ui.list_commands(cwd, include_project=include_project)
         if action == "skills":
-            from freehand import mcp_skills
-            cwd = None
-            include_project = False
-            if data.get("session"):
-                try:
-                    _, cwd = self.context(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
-            elif data.get("folder"):
-                try:
-                    _, cwd, _ = self.place(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
+            from freehand.plus import mcp_skills
+            cwd = self._optional_folder(data)
+            include_project = cwd is not None and session.trust(cwd) is True
             return mcp_skills.list_skills(cwd, include_project=include_project)
         if action in ("git-summary", "scripts"):
             _, cwd, project = self.place(data)
@@ -682,7 +617,7 @@ class Workbench:
 
     def _post(self, action: str, data: dict) -> dict:
         if action == "usage-settings":
-            from freehand import pricing
+            from freehand.plus import pricing
             return pricing.save_usage_settings(data)
         if action == "git-tools":
             from freehand.plus import gittools
@@ -765,17 +700,7 @@ class Workbench:
                 session.write_settings(settings)
             return {"ok": True}
         if action == "team":
-            cwd = None
-            if data.get("session"):
-                try:
-                    _, cwd = self.context(data)
-                except WorkbenchError:
-                    cwd = None
-            elif data.get("folder"):
-                try:
-                    _, cwd, _ = self.place(data)
-                except WorkbenchError:
-                    cwd = None
+            cwd = self._optional_folder(data)
             return self.multi_agent.mutate_team(data, default_cwd=cwd)
         if action == "team-run":
             return self.multi_agent.start_run(data)
@@ -784,16 +709,16 @@ class Workbench:
         if action == "team-handoff":
             return self.multi_agent.handoff(data)
         if action == "mcp":
-            from freehand import mcp_skills
+            from freehand.plus import mcp_skills
             return mcp_skills.mutate_mcp(data)
         if action == "mcp-test":
-            from freehand import mcp_skills
+            from freehand.plus import mcp_skills
             return mcp_skills.test_mcp(data)
         if action == "skill-fetch":
-            from freehand import mcp_skills
+            from freehand.plus import mcp_skills
             return mcp_skills.fetch_skill(data)
         if action == "skill":
-            from freehand import mcp_skills
+            from freehand.plus import mcp_skills
             return mcp_skills.mutate_skill(data)
         if action == "safety-guardrails":
             from freehand import safety_hooks
@@ -812,20 +737,8 @@ class Workbench:
             return safety_hooks.dry_run(str(data.get("command") or ""))
         if action == "command-ui":
             from freehand import commands_ui
-            cwd = None
-            include_project = False
-            if data.get("session"):
-                try:
-                    _, cwd = self.context(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
-            elif data.get("folder"):
-                try:
-                    _, cwd, _ = self.place(data)
-                    include_project = session.trust(cwd) is True
-                except WorkbenchError:
-                    cwd = None
+            cwd = self._optional_folder(data)
+            include_project = cwd is not None and session.trust(cwd) is True
             return commands_ui.mutate_command(data, cwd, include_project=include_project)
         if action == "command-preview":
             from freehand import commands_ui

@@ -109,19 +109,22 @@ def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, ch
     chrome_page.eval("freehandWorkbench.open('preview')")
     # nothing opened yet: the panel says how to get a page, instead of an empty frame
     chrome_page.wait_for("Boolean(document.querySelector('.preview-stage .panel-empty'))")
-    chrome_page.eval("document.querySelector('.preview-address').value='http://127.0.0.1:49199'; "
+    chrome_page.eval("document.querySelector('.preview-address').value='http://127.0.0.1:49199/demo'; "
                      "document.querySelector('.preview-bar').requestSubmit()")
+    chrome_page.wait_for("Boolean(document.querySelector('.dev-preview')?.src)")
+    before = chrome_page.eval("document.querySelector('.dev-preview').src")
+    assert before.endswith("/demo")  # the inspector can allocate its own port
     assert chrome_page.eval("new URL(document.querySelector('.dev-preview').src).hostname") == "localhost"
     chrome_page.eval("document.querySelector('.preview-address').value=location.origin; "
                      "document.querySelector('.preview-bar [aria-label=\"Load again\"]').click()")
     chrome_page.wait_for("document.querySelector('.preview-problem').textContent.includes('different local')")
-    assert "49199" in chrome_page.eval("document.querySelector('.dev-preview').src")
+    assert chrome_page.eval("document.querySelector('.dev-preview').src") == before
     sandbox = chrome_page.eval("document.querySelector('.dev-preview').getAttribute('sandbox')")
     assert "allow-top-navigation" not in sandbox
 
 
 def test_native_and_page_search_use_the_same_switcher():
-    source = (Path(server.__file__).parent / "web" / "app.js").read_text()
+    source = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     native = source[source.index('desktop.onCommand((name, value)'):]
     assert 'else if (name === "find") commandPalette();' in native
 
@@ -188,7 +191,7 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     # the side panel's tabs
     chrome_page.eval("freehandPanels.openPanel('git')")
     chrome_page.wait_for("[...document.querySelectorAll('.drawer-tabs button')].map((b) => b.textContent).join() "
-                         "=== 'Changes,Files,Git,Preview'")
+                         "=== 'Changes,Files,Git,Preview,Agents'")
     # the workbench's pages are in the settings window, and a question it asks opens over it
     chrome_page.eval("void openSettings('trash')")
     chrome_page.wait_for("Boolean(document.querySelector('dialog.settings .workbench[data-section=trash]'))")
