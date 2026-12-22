@@ -121,6 +121,8 @@
 
 ## 版本与源码
 
+- [Windows 评测集 v1](scripts/eval/README.md) 包含 20 个开发任务和 20 个办公任务，支持离线自检、
+  多模型对比和中断续跑。运行 `uv run --no-sync python -X utf8 -m scripts.eval.run` 可查看题目，不会请求模型。
 - 轻量版经过 Windows x64 解压启动和工作台冒烟验证。预设入口的可用模型和费用取决于你的账户。
 - 在 **设置 → 关于** 或系统托盘菜单可检查更新、切换更新通道（预览版 / 稳定版）与配置关闭最小化到托盘；便携版替换解压目录即可升级，原有设置和会话保留。详见 [Windows 指南](desktop/WINDOWS.md)。
 - FreeHand Plus 基于 [FreeHand v0.1.6][upstream]，沿用上游的智能体循环与核心设计，由社区独立维护，未经微软背书。可查阅[上游原文](README.upstream.md)、[MIT 许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
