@@ -12,6 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+if os.name == "nt":
+    pytest.skip("The ACP MCP broker uses POSIX file locks and Unix sockets.", allow_module_level=True)
+
 from freehand import acp_mcp, mcp, session
 
 

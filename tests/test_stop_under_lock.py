@@ -1,11 +1,9 @@
 """A stopped turn is tidied while its session lock is held, so another Freehand on the session cannot be overwritten.
 
-Two Agent objects on one session folder stand for two processes: the lock is a flock on the session's lock file, and
-each takes it on a file descriptor of its own.
+Two Agent objects on one session folder stand for two processes taking the same session lock.
 """
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import threading
@@ -16,6 +14,7 @@ from rich.console import Console
 from fakes import FakeResponses, call, say, transcript
 from repl_driver import wait_until
 from freehand import server, session, ui
+from freehand.runtime import filelock
 from freehand.runtime.agent import Agent, SessionBusy
 
 
@@ -125,9 +124,8 @@ def test_output_is_not_shared_into_a_turn_another_window_is_running(tmp_path):
                          console=Console(file=output, width=160, force_terminal=False))
     for d in (c.dir, app.dir):
         (d / ".state").mkdir(exist_ok=True)
-    with open(c.dir / ".state" / "session.lock", "a+") as web, open(app.dir / ".state" / "session.lock", "a+") as tty:
-        fcntl.flock(web, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with (filelock.lock(c.dir / ".state" / "session.lock", blocking=False),
+          filelock.lock(app.dir / ".state" / "session.lock", blocking=False)):
         before = [saved(d) for d in (c.dir, app.dir)]
         event = c.shell("echo from-the-browser")
         app.shell("!echo from-the-terminal")

@@ -159,7 +159,7 @@ def test_core_and_browser_jobs_dump_thread_stacks_when_a_test_stalls():
 
 def test_browser_factories_use_the_shared_binary_dependency():
     for path in (ROOT / 'tests').glob('test_*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         for function in (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)):
             factories = [node for node in ast.walk(function) if isinstance(node, ast.Call) and (
                 isinstance(node.func, ast.Name) and node.func.id == 'CDPPage' or
@@ -213,9 +213,9 @@ def test_shared_binary_fixture_preserves_missing_browser_skips(monkeypatch, bina
 def test_real_collection_partitions_every_test_once_including_custom_browser_fixtures():
     def collect(*args):
         result = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', *args],
-                                cwd=ROOT, env={**os.environ, 'PYTHONHASHSEED': 'random'},
-                                capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, result.stderr
+                                cwd=ROOT, env={**os.environ, 'PYTHONHASHSEED': 'random', 'PYTHONUTF8': '1'},
+                                capture_output=True, encoding='utf-8', timeout=30)
+        assert result.returncode == 0, result.stderr or result.stdout[-3000:]
         return {line for line in result.stdout.splitlines() if line.startswith('tests/') and '::' in line}
     all_tests = collect()
     core = collect('--suite=core')

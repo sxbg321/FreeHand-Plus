@@ -1,8 +1,6 @@
 """An unsuccessful PTY setup must not consume a pair of file descriptors."""
 from __future__ import annotations
 
-import fcntl
-
 import pytest
 
 from freehand import terminals
@@ -10,6 +8,7 @@ from freehand import terminals
 
 @pytest.mark.parametrize("step", ["blocking", "size"])
 def test_failed_terminal_setup_closes_both_pty_descriptors(tmp_path, monkeypatch, step):
+    fcntl = pytest.importorskip("fcntl")
     closed = []
     monkeypatch.setattr(terminals.os, "openpty", lambda: (101, 102))
     monkeypatch.setattr(terminals.os, "close", closed.append)

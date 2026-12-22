@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import freehand
-from freehand import acp_mcp, cli, mcp, session
+from freehand import cli, mcp, session
 from freehand.runtime import agent
 from test_mcp import STDIO_SERVER
 
@@ -102,6 +102,8 @@ def test_the_bundled_cli_starts_a_persistent_mcp_server(frozen_cli, tmp_path, ca
 
 
 def test_the_bundled_cli_runs_acp_session_mcp_servers(frozen_cli, tmp_path):
+    from freehand import acp_mcp
+
     spec = {"name": "host", "command": frozen_cli, "args": [str(tmp_path / "server.py")], "env": []}
     broker = acp_mcp.Broker(tmp_path, acp_mcp.validate([spec], tmp_path))
     try:

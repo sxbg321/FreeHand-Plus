@@ -4,7 +4,6 @@ from __future__ import annotations
 import io
 import os
 import re
-import termios
 import threading
 from types import SimpleNamespace
 
@@ -279,6 +278,7 @@ class ColorTerminal(Pty):
 
 @pytest.mark.parametrize("notifications", [False, True])
 def test_fullscreen_cli_follows_or_rechecks_background_and_restores_terminal(tmp_path, isolated_home, notifications):
+    termios = pytest.importorskip("termios")
     configure(tmp_path)
     term = ColorTerminal([], tmp_path, environment(tmp_path, isolated_home, COLORTERM="truecolor",
                                                  PROMPT_TOOLKIT_COLOR_DEPTH="DEPTH_24_BIT"),

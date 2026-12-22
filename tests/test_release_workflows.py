@@ -140,7 +140,7 @@ def test_signing_secrets_reach_only_the_macos_build_and_publish_drops_checkout_c
 
 
 def test_desktop_main_ipc_handlers_validate_trusted_sender():
-    main = (ROOT / "desktop" / "main.js").read_text()
+    main = (ROOT / "desktop" / "main.js").read_text(encoding="utf-8")
     blocks = re.findall(r"(?ms)^ipcMain\.(?:handle|on)\(\"([^\"]+)\",(.*?)(?=^\}\);|(?<=\);\n)|\Z)", main)
     assert blocks
     for channel, body in blocks:
@@ -202,7 +202,7 @@ def test_desktop_publishing_joins_all_platforms_and_never_lets_builders_upload()
 
 
 def test_desktop_checks_use_persisted_channel_and_rosetta_architecture():
-    source = (ROOT / "desktop/main.js").read_text()
+    source = (ROOT / "desktop/main.js").read_text(encoding="utf-8")
     assert 'metadata.freehandUpdateChannel' in source
     assert 'metadata.freehandMacSigned === true' in source
     assert 'app.runningUnderARM64Translation ? "arm64" : process.arch' in source
