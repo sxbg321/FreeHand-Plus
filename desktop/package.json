@@ -93,7 +93,7 @@
     "node": ">=22.12.0"
   },
   "freehandUpdateChannel": "preview",
-  "freehandPlusVersion": "0.1.6-plus.1",
+  "freehandPlusVersion": "0.1.6-plus.2",
   "freehandUpdateRepo": "sxbg321/FreeHand-Plus",
   "freehandMacSigned": false
 }
