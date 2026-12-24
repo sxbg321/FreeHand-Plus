@@ -83,6 +83,39 @@ export async function render(body, sid, ui) {
     host.append(box);
   };
 
+  const enablePresetNow = async (preset) => {
+    await post("mcp", {
+      operation: "save",
+      name: preset.name,
+      kind: preset.kind || "stdio",
+      enabled: true,
+      command: preset.command || "",
+      args: [...(preset.args || [])],
+      env: { ...(preset.env || {}) },
+    });
+    let skillAdded = false;
+    if (preset.companion_skill) {
+      try {
+        const skillsData = await request("skills");
+        const exists = (skillsData.items || []).some((s) => s.name === preset.companion_skill);
+        const tpl = (skillsData.templates || []).find((t) => t.name === preset.companion_skill);
+        if (!exists && tpl) {
+          await post("skill", { name: tpl.name, text: tpl.text, replace: false });
+          skillAdded = true;
+        }
+      } catch {
+        // Companion skill is optional; the MCP server is already enabled.
+      }
+    }
+    data = await request("mcp");
+    mode = null;
+    draw();
+    toast(skillAdded
+      ? tr(`${preset.name} enabled (+ ${preset.companion_skill} skill)`,
+        `已启用 ${preset.name} 插件（并同步安装 ${preset.companion_skill} 技能）`)
+      : tr(`${preset.name} enabled`, `已启用 ${preset.name} 插件`));
+  };
+
   const draw = () => {
     const nodes = [];
     const addBtn = button(tr("Add server", "添加服务"), () => {
@@ -132,6 +165,18 @@ export async function render(body, sid, ui) {
       nodes.push(rtBar);
     }
 
+    // Highlight built-in plugins that have not been enabled yet so users can activate them in one click.
+    const installedNames = new Set((data.items || []).map((s) => s.name));
+    const missingBuiltins = (data.presets || []).filter((p) => p.builtin && !installedNames.has(p.name));
+    for (const preset of missingBuiltins) {
+      const badge = el("span", "mcp-badge stdio", tr("Built-in", "内置插件"));
+      const enableBtn = button(tr("Enable plugin", "一键启用"), () => enablePresetNow(preset));
+      const row = card(tr(preset.label, preset.label_zh), tr(preset.description, preset.description_zh),
+        badge, enableBtn);
+      row.dataset.builtinPreset = preset.name;
+      nodes.push(row);
+    }
+
     if (mode === "presets") {
       const grid = el("div", "preset-grid");
       for (const preset of data.presets || []) {
@@ -144,15 +189,20 @@ export async function render(body, sid, ui) {
             tr(`Missing ${preset.command}`, `缺少 ${preset.command} 运行时`));
           w.append(warn);
         }
-        const use = button(tr("Use preset", "使用模板"), () => {
-          editing = {
-            name: preset.name, kind: preset.kind, enabled: true,
-            command: preset.command || "", args: [...(preset.args || [])],
-            env: { ...(preset.env || {}) }, cwd: "", url: preset.url || "", headers: {},
-          };
-          mode = "editor"; draw();
-        });
-        c.append(w, use);
+        const use = button(tr(preset.builtin ? "Customize" : "Use preset", preset.builtin ? "自定义配置" : "使用模板"),
+          () => {
+            editing = {
+              name: preset.name, kind: preset.kind, enabled: true,
+              command: preset.command || "", args: [...(preset.args || [])],
+              env: { ...(preset.env || {}) }, cwd: "", url: preset.url || "", headers: {},
+            };
+            mode = "editor"; draw();
+          });
+        if (preset.builtin && !installedNames.has(preset.name)) {
+          c.append(w, button(tr("Enable now", "一键启用"), () => enablePresetNow(preset), "ink"), use);
+        } else {
+          c.append(w, use);
+        }
         grid.append(c);
       }
       const sheet = el("div", "settings-block transfer-sheet");
@@ -245,7 +295,8 @@ export async function render(body, sid, ui) {
       for (const srv of data.items) {
         const box = el("div", "mcp-server-wrap");
         const inspector = el("div", "mcp-inspector");
-        const badge = el("span", `mcp-badge ${srv.kind}`, srv.kind === "http" ? "HTTP" : "Stdio");
+        const badge = el("span", `mcp-badge ${srv.kind}`,
+          srv.builtin ? tr("Built-in", "内置") : (srv.kind === "http" ? "HTTP" : "Stdio"));
         const checkBtn = button(tr("Test & tools", "测试 / 工具"), async () => {
           checkBtn.disabled = true;
           try {

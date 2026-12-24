@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import time
 from typing import Any
 import urllib.error
@@ -60,6 +61,26 @@ RUNTIME_GUIDES: dict[str, dict[str, str]] = {
 }
 
 MCP_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "computer",
+        "name": "computer",
+        "builtin": True,
+        "companion_skill": "computer-control",
+        "label": "Computer Control (Built-in)",
+        "label_zh": "电脑控制（内置插件）",
+        "description": (
+            "Built-in desktop automation: screenshots with coordinate grid, mouse clicks/drag/scroll, "
+            "Unicode & Chinese typing, hotkeys, window management, and clipboard. Zero external dependencies."
+        ),
+        "description_zh": (
+            "内置桌面自动化插件：屏幕截图（支持坐标网格）、鼠标点击/拖拽/滚轮、中英文与快捷键输入、"
+            "窗口切换与剪贴板读写，零外部依赖。"
+        ),
+        "kind": "stdio",
+        "command": mcp.BUILTIN_PYTHON,
+        "args": ["-m", "freehand.plus.computer_mcp"],
+        "env": {},
+    },
     {
         "id": "filesystem",
         "name": "filesystem",
@@ -159,6 +180,38 @@ MCP_PRESETS: list[dict[str, Any]] = [
 ]
 
 SKILL_TEMPLATES: list[dict[str, str]] = [
+    {
+        "id": "computer-control",
+        "name": "computer-control",
+        "label": "Computer Control",
+        "label_zh": "电脑控制操作指南",
+        "description": "Use the built-in computer MCP server safely to inspect the screen and automate desktop UI.",
+        "description_zh": "指导模型通过内置 computer MCP 插件完成截图观测、鼠标键盘操作与窗口控制。",
+        "text": (
+            "---\n"
+            "name: computer-control\n"
+            "description: Automate the desktop GUI using the built-in computer MCP server "
+            "(screenshot, mouse, keyboard, windows, clipboard)\n"
+            "---\n\n"
+            "# Computer Control\n\n"
+            "When the user asks you to inspect or operate desktop applications via GUI, "
+            "use the `computer` MCP server.\n\n"
+            "## Workflow\n"
+            "1. Discover available tools once if needed: `freehand mcp tools computer`.\n"
+            "2. Start by checking the desktop layout or capturing a screenshot:\n"
+            "   - `freehand mcp call computer screen_info '{}'`\n"
+            "   - `freehand mcp call computer screenshot '{\"grid\": true}'`\n"
+            "   - `screenshot` saves the image file and prints its path plus `origin_x`, `origin_y`, `scale_x`, "
+            "`scale_y`.\n"
+            "3. Inspect the saved screenshot before clicking so you never guess coordinates. The grid labels show "
+            "exact screen pixel coordinates.\n"
+            "4. Prefer keyboard shortcuts (`key_press`) and window actions (`list_windows`, `focus_window`) when "
+            "more reliable than blind clicking. Use `key_type` for English or Chinese/Unicode text.\n"
+            "5. After performing an action (or `wait`), take a fresh screenshot to verify the UI changed as expected.\n"
+            "6. Before destructive GUI actions (deleting files, submitting payments, sending external messages), "
+            "confirm with the user first.\n"
+        ),
+    },
     {
         "id": "code-review",
         "name": "code-review",
@@ -307,6 +360,8 @@ def _find_command(cmd: str) -> str:
     raw = str(cmd or "").strip()
     if not raw:
         return ""
+    if raw == mcp.BUILTIN_PYTHON:
+        return sys.executable
     found = shutil.which(raw)
     if found:
         return found
@@ -357,6 +412,7 @@ def list_mcp() -> dict[str, Any]:
         items.append({
             "name": name,
             "kind": kind,
+            "builtin": cmd == mcp.BUILTIN_PYTHON,
             "enabled": not bool(spec.get("disabled")),
             "target": mcp.describe(spec),
             "command": cmd,

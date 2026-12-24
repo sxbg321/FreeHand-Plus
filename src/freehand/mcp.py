@@ -42,6 +42,7 @@ from freehand.runtime import auth, pylaunch
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
 DAEMON_IDLE_S = 300.0
+BUILTIN_PYTHON = "builtin:python"
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
 
@@ -88,7 +89,17 @@ class Stdio:
     def __init__(self, spec: dict[str, Any]) -> None:
         value = str if spec.get("_literal") else expand
         env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
-        argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
+        raw_cmd = str(spec["command"])
+        raw_args = list(map(str, spec.get("args") or []))
+        if raw_cmd == BUILTIN_PYTHON:
+            # Resolve built-in Python MCP servers to FreeHand's own interpreter so portable builds work anywhere.
+            env = pylaunch.child_env(env)
+            if len(raw_args) >= 2 and raw_args[0] == "-m" and not getattr(sys, "frozen", False):
+                argv = pylaunch.module_command(raw_args[1], *raw_args[2:])
+            else:
+                argv = [sys.executable, *raw_args]
+        else:
+            argv = [raw_cmd, *raw_args]
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                          env=env, cwd=spec.get("cwd") or None)
