@@ -67,18 +67,79 @@ MCP_PRESETS: list[dict[str, Any]] = [
         "builtin": True,
         "companion_skill": "computer-control",
         "label": "Computer Control (Built-in)",
-        "label_zh": "电脑控制（内置插件）",
+        "label_zh": "电脑操控增强版（内置插件）",
         "description": (
-            "Built-in desktop automation: screenshots with coordinate grid, mouse clicks/drag/scroll, "
-            "Unicode & Chinese typing, hotkeys, window management, and clipboard. Zero external dependencies."
+            "Full Windows desktop control (25 tools): UI Automation tree & control invoke, native offline OCR "
+            "& click-by-text, Set-of-Mark annotated screenshots, mouse/keyboard/Chinese input, app launcher, "
+            "windows, processes, clipboard & system info. Zero external dependencies."
         ),
         "description_zh": (
-            "内置桌面自动化插件：屏幕截图（支持坐标网格）、鼠标点击/拖拽/滚轮、中英文与快捷键输入、"
-            "窗口切换与剪贴板读写，零外部依赖。"
+            "Windows 全能力电脑操控（25 个工具）：UI Automation 控件树识别与直点、系统内置中英离线 OCR 识字点击、"
+            "Set-of-Mark 控件编号截图、鼠标/键盘/中文输入、应用启动、窗口与进程管理、剪贴板与系统监控，零外部依赖。"
         ),
         "kind": "stdio",
         "command": mcp.BUILTIN_PYTHON,
         "args": ["-m", "freehand.plus.computer_mcp"],
+        "env": {},
+    },
+    {
+        "id": "browser",
+        "name": "browser",
+        "builtin": True,
+        "companion_skill": "windows-browser",
+        "label": "Edge / Chrome Browser (Built-in)",
+        "label_zh": "浏览器自动化 Edge/Chrome（内置插件）",
+        "description": (
+            "Zero-dependency browser control via system Edge/Chrome CDP (10 tools): navigate, numbered interactive "
+            "DOM snapshots, click, type, scroll, screenshots, JS evaluation, and tab management."
+        ),
+        "description_zh": (
+            "零依赖复用系统 Edge / Chrome（10 个工具）：页面导航、带编号的可交互 DOM 快照、点击、表单输入、"
+            "滚动、整页截图、JS 执行与多标签页管理，无需 Node 或 Playwright。"
+        ),
+        "kind": "stdio",
+        "command": mcp.BUILTIN_PYTHON,
+        "args": ["-m", "freehand.plus.browser_mcp"],
+        "env": {},
+    },
+    {
+        "id": "office",
+        "name": "office",
+        "builtin": True,
+        "companion_skill": "windows-office",
+        "label": "Office & Documents (Built-in)",
+        "label_zh": "Office 与文档处理（内置插件）",
+        "description": (
+            "Zero-dependency Word (.docx), Excel (.xlsx), PowerPoint (.pptx) & CSV/GBK tools (8 tools): "
+            "read/write documents, search across office folders, and convert Office files to PDF."
+        ),
+        "description_zh": (
+            "零依赖办公文档套件（8 个工具）：免装 Office 读写 Word(.docx)/Excel(.xlsx)、读取 PPT(.pptx)、"
+            "自动识别 UTF-8/GBK CSV、目录文档全文检索，以及调用本机 Office 导出 PDF。"
+        ),
+        "kind": "stdio",
+        "command": mcp.BUILTIN_PYTHON,
+        "args": ["-m", "freehand.plus.office_mcp"],
+        "env": {},
+    },
+    {
+        "id": "win-tools",
+        "name": "win-tools",
+        "builtin": True,
+        "companion_skill": "windows-tools",
+        "label": "Windows Utilities & Web Fetch (Built-in)",
+        "label_zh": "Windows 效率与网页抓取（内置插件）",
+        "description": (
+            "Zero-dependency Windows essentials (7 tools): HTML-to-Markdown web fetch, file download with SHA-256, "
+            "fast file search (Everything accelerated), safe ZIP archives, .lnk shortcuts, PATH & Explorer reveal."
+        ),
+        "description_zh": (
+            "Windows 必备效率工具（7 个工具）：网页抓取转 Markdown、文件下载校验、极速文件检索（支持 Everything "
+            "加速）、安全 ZIP 压缩解压、快捷方式管理、脱敏环境变量查看与资源管理器定位。"
+        ),
+        "kind": "stdio",
+        "command": mcp.BUILTIN_PYTHON,
+        "args": ["-m", "freehand.plus.wintools_mcp"],
         "env": {},
     },
     {
@@ -184,32 +245,97 @@ SKILL_TEMPLATES: list[dict[str, str]] = [
         "id": "computer-control",
         "name": "computer-control",
         "label": "Computer Control",
-        "label_zh": "电脑控制操作指南",
-        "description": "Use the built-in computer MCP server safely to inspect the screen and automate desktop UI.",
-        "description_zh": "指导模型通过内置 computer MCP 插件完成截图观测、鼠标键盘操作与窗口控制。",
+        "label_zh": "电脑操控指南",
+        "description": "Use the built-in computer MCP server (UIA, OCR, Set-of-Mark, mouse/keyboard) safely.",
+        "description_zh": "指导模型优先利用 UI Automation、系统 OCR 与编号截图可靠地操控 Windows 桌面。",
         "text": (
             "---\n"
             "name: computer-control\n"
-            "description: Automate the desktop GUI using the built-in computer MCP server "
-            "(screenshot, mouse, keyboard, windows, clipboard)\n"
+            "description: Automate the Windows desktop GUI using the built-in computer MCP server "
+            "(UI Automation, native OCR, Set-of-Mark screenshots, mouse, keyboard, apps, windows)\n"
             "---\n\n"
             "# Computer Control\n\n"
-            "When the user asks you to inspect or operate desktop applications via GUI, "
+            "When the user asks you to inspect or operate Windows desktop applications, "
             "use the `computer` MCP server.\n\n"
-            "## Workflow\n"
-            "1. Discover available tools once if needed: `freehand mcp tools computer`.\n"
-            "2. Start by checking the desktop layout or capturing a screenshot:\n"
-            "   - `freehand mcp call computer screen_info '{}'`\n"
-            "   - `freehand mcp call computer screenshot '{\"grid\": true}'`\n"
-            "   - `screenshot` saves the image file and prints its path plus `origin_x`, `origin_y`, `scale_x`, "
-            "`scale_y`.\n"
-            "3. Inspect the saved screenshot before clicking so you never guess coordinates. The grid labels show "
-            "exact screen pixel coordinates.\n"
-            "4. Prefer keyboard shortcuts (`key_press`) and window actions (`list_windows`, `focus_window`) when "
-            "more reliable than blind clicking. Use `key_type` for English or Chinese/Unicode text.\n"
-            "5. After performing an action (or `wait`), take a fresh screenshot to verify the UI changed as expected.\n"
-            "6. Before destructive GUI actions (deleting files, submitting payments, sending external messages), "
-            "confirm with the user first.\n"
+            "## Preferred Strategy (Most Reliable First)\n"
+            "1. **Launch & focus apps cleanly**: use `launch_app` (supports aliases like `notepad`, `calc`, `msedge`, "
+            "`explorer`, `settings`, Start Menu names, or file paths) and `list_windows` / `focus_window` / "
+            "`wait_for_window`.\n"
+            "2. **Prefer UI Automation over blind pixel clicks**: call `ui_tree` or `ui_find` to discover buttons, "
+            "menus, and text boxes, then call `ui_click` or `ui_set_value` directly.\n"
+            "3. **Use native OCR when UIA has no tree**: call `ocr_screen` to read text on canvas/legacy apps, or "
+            "`click_text` to click a visible label directly.\n"
+            "4. **Visual verification**: call `screenshot` with `annotate_ui: true` (Set-of-Mark boxes) or "
+            "`grid: true` (screen pixel coordinates), inspect the saved image, then act and verify with a fresh shot.\n"
+            "5. **Text & shortcuts**: use `key_type` for English/Chinese text and `key_press` for hotkeys (`ctrl+s`, "
+            "`alt+tab`, `win+r`).\n"
+            "6. **Safety**: confirm with the user before destructive GUI actions (deleting files, payments, sending "
+            "external messages, or `kill_process`).\n"
+        ),
+    },
+    {
+        "id": "windows-browser",
+        "name": "windows-browser",
+        "label": "Edge / Chrome Browser Automation",
+        "label_zh": "浏览器自动化指南",
+        "description": "Control Microsoft Edge or Chrome via the built-in zero-dependency CDP browser plugin.",
+        "description_zh": "指导模型通过内置 Edge/Chrome CDP 浏览器插件完成网页导航、快照定位、填表与截图。",
+        "text": (
+            "---\n"
+            "name: windows-browser\n"
+            "description: Automate web pages using the built-in Edge/Chrome CDP browser MCP server\n"
+            "---\n\n"
+            "# Browser Automation\n\n"
+            "Use the `browser` MCP server for interactive web pages and browser workflows:\n"
+            "1. Call `browser_open` with a URL (set `visible: true` when the user wants to watch or sign in).\n"
+            "2. Call `browser_snapshot` to inspect page text and numbered interactive elements (`id: 1, 2, ...`).\n"
+            "3. Use `browser_click` (`id`, `selector`, or `text`) and `browser_type` (`id`/`selector`, `text`, "
+            "`submit: true`) rather than guessing pixel coordinates.\n"
+            "4. Use `browser_screenshot` to visually verify layout, and `browser_tabs` to manage multiple tabs.\n"
+            "5. Call `browser_close` when finished if the user does not need the browser kept open.\n"
+        ),
+    },
+    {
+        "id": "windows-office",
+        "name": "windows-office",
+        "label": "Office & Documents",
+        "label_zh": "Office 文档处理指南",
+        "description": "Read, write, search, and export Word, Excel, PowerPoint, and CSV files.",
+        "description_zh": "指导模型使用内置 Office 插件读写 Word/Excel、解析 PPT/CSV、批量检索与导出 PDF。",
+        "text": (
+            "---\n"
+            "name: windows-office\n"
+            "description: Read, create, search, and export Word, Excel, PowerPoint, and CSV documents via the built-in "
+            "office MCP server\n"
+            "---\n\n"
+            "# Office & Documents\n\n"
+            "Use the `office` MCP server when working with `.docx`, `.xlsx`, `.pptx`, or `.csv` files:\n"
+            "- Read documents with `docx_read`, `xlsx_read`, `pptx_read`, and `csv_summary` (auto-handles UTF-8/GBK).\n"
+            "- Create deliverables with `docx_write` and `xlsx_write` (no Microsoft Office installation required).\n"
+            "- Search across document folders with `office_search`, and export PDFs via `office_to_pdf` when Office "
+            "is installed on Windows.\n"
+        ),
+    },
+    {
+        "id": "windows-tools",
+        "name": "windows-tools",
+        "label": "Windows Utilities & Web Fetch",
+        "label_zh": "Windows 效率工具指南",
+        "description": "Fetch web pages as Markdown, search files fast, inspect archives, shortcuts, and Explorer.",
+        "description_zh": "指导模型使用内置 Windows 工具抓取网页、极速检索文件、安全处理压缩包与快捷方式。",
+        "text": (
+            "---\n"
+            "name: windows-tools\n"
+            "description: Fetch web pages, download files, search Windows files, manage ZIPs and shortcuts via "
+            "win-tools MCP server\n"
+            "---\n\n"
+            "# Windows Utilities\n\n"
+            "Use the `win-tools` MCP server for common Windows tasks:\n"
+            "- Fetch documentation or articles cleanly as Markdown with `web_fetch`.\n"
+            "- Download files with SHA-256 verification via `web_download`.\n"
+            "- Find files quickly with `file_search` (auto-uses Everything `es.exe` when installed).\n"
+            "- Manage `.zip` archives with `archive_manage`, `.lnk` shortcuts with `shortcut_manage`, and reveal "
+            "files in Explorer with `open_explorer`.\n"
         ),
     },
     {

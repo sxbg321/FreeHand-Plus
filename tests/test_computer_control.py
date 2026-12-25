@@ -145,6 +145,45 @@ def test_mouse_keyboard_windows_clipboard_and_wait():
     assert waited == {"ok": True, "slept_seconds": 0.25}
     assert ("sleep", 0.25) in backend.events
 
+    # UI Automation tree, find, click, set_value, and Set-of-Mark annotated screenshot.
+    tree = _json_payload(ctrl.call_tool("ui_tree", {"window": "freehand"}))
+    assert tree["count"] == 3 and tree["elements"][2]["name"] == "Save"
+    found = _json_payload(ctrl.call_tool("ui_find", {"control_type": "Button", "name": "save"}))
+    assert found["count"] == 1 and found["matches"][0]["automation_id"] == "BtnSave"
+    invoked = _json_payload(ctrl.call_tool("ui_click", {"automation_id": "BtnSave"}))
+    assert invoked["ok"] is True and invoked["method"] == "InvokePattern"
+    phys = _json_payload(ctrl.call_tool("ui_click", {"name": "Save", "physical_click": True}))
+    assert phys["ok"] is True and phys["method"] == "mouse_left_click"
+    filled = _json_payload(ctrl.call_tool("ui_set_value", {"control_type": "Edit", "value": "你好世界", "enter": True}))
+    assert filled["ok"] is True and filled["method"] == "ValuePattern" and filled["enter"] is True
+
+    plain_shot = base64.b64decode(ctrl.call_tool("screenshot", {})["content"][0]["data"])
+    som_res = ctrl.call_tool("screenshot", {"annotate_ui": True})
+    som_meta = _json_payload(som_res)
+    assert som_meta["annotate_ui"] is True and len(som_meta["ui_elements"]) == 3
+    assert base64.b64decode(som_res["content"][0]["data"]) != plain_shot
+
+    # Native OCR screen & click_text (English + Chinese).
+    ocr = _json_payload(ctrl.call_tool("ocr_screen", {}))
+    assert ocr["line_count"] == 2 and "提交" in ocr["text"]
+    clicked_txt = _json_payload(ctrl.call_tool("click_text", {"text": "提交"}))
+    assert clicked_txt["ok"] is True and clicked_txt["x"] == 162 and clicked_txt["y"] == 50
+
+    # Launch app, wait_for_window, list/kill processes, system_info, and notify.
+    launched = _json_payload(ctrl.call_tool("launch_app", {"target": "demo-app", "wait_window": "demo-app"}))
+    assert launched["ok"] is True and launched["window"]["title"] == "demo-app - Launched"
+    waited_win = _json_payload(ctrl.call_tool("wait_for_window", {"title": "demo-app", "state": "present"}))
+    assert waited_win["window"]["title"] == "demo-app - Launched"
+    procs = _json_payload(ctrl.call_tool("list_processes", {"filter": "notepad"}))
+    assert procs["count"] == 1 and procs["processes"][0]["pid"] == 4242
+    killed = _json_payload(ctrl.call_tool("kill_process", {"pid": 4242, "force": True}))
+    assert killed["ok"] is True
+    assert _json_payload(ctrl.call_tool("list_processes", {"filter": "notepad"}))["count"] == 0
+    sysinfo = _json_payload(ctrl.call_tool("system_info", {}))
+    assert sysinfo["hostname"] == "MOCK-PC" and sysinfo["cpu_cores"] == 8
+    notified = _json_payload(ctrl.call_tool("notify", {"title": "Done", "message": "Task complete"}))
+    assert notified["ok"] is True and ("notify", ("Done", "Task complete")) in backend.events
+
 
 def test_drag_releases_button_even_if_move_fails():
     class FailingMoveBackend(computer.MockBackend):
@@ -286,10 +325,10 @@ def test_web_mcp_panel_enables_builtin_computer_plugin_in_one_click(client, chro
     page.wait_for("Boolean(dialog.querySelector('[data-section=mcp] .mcp-server-wrap'))")
     assert page.eval("dialog.querySelector('[data-builtin-preset=computer]') === null")
 
-    # Click "Test & tools" and verify all 13 built-in computer tools load.
+    # Click "Test & tools" and verify all 25 built-in computer tools load.
     page.eval("Array.from(dialog.querySelectorAll('[data-section=mcp] .mcp-server-wrap button'))"
               ".find(b => /Test|测试/.test(b.textContent)).click()")
-    page.wait_for("dialog.querySelectorAll('[data-section=mcp] .mcp-tool-item').length >= 13", timeout=15)
+    page.wait_for("dialog.querySelectorAll('[data-section=mcp] .mcp-tool-item').length >= 25", timeout=15)
 
     # Companion skill should have been installed automatically.
     page.eval("dialog.querySelector('nav [data-tab=skills]').click()")

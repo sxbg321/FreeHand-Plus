@@ -83,7 +83,7 @@ export async function render(body, sid, ui) {
     host.append(box);
   };
 
-  const enablePresetNow = async (preset) => {
+  const enablePresetNow = async (preset, { refresh = true } = {}) => {
     await post("mcp", {
       operation: "save",
       name: preset.name,
@@ -107,13 +107,27 @@ export async function render(body, sid, ui) {
         // Companion skill is optional; the MCP server is already enabled.
       }
     }
+    if (refresh) {
+      data = await request("mcp");
+      mode = null;
+      draw();
+      toast(skillAdded
+        ? tr(`${preset.name} enabled (+ ${preset.companion_skill} skill)`,
+          `已启用 ${preset.name} 插件（并同步安装 ${preset.companion_skill} 技能）`)
+        : tr(`${preset.name} enabled`, `已启用 ${preset.name} 插件`));
+    }
+    return skillAdded;
+  };
+
+  const enableAllBuiltins = async (presets) => {
+    for (const preset of presets) {
+      await enablePresetNow(preset, { refresh: false });
+    }
     data = await request("mcp");
     mode = null;
     draw();
-    toast(skillAdded
-      ? tr(`${preset.name} enabled (+ ${preset.companion_skill} skill)`,
-        `已启用 ${preset.name} 插件（并同步安装 ${preset.companion_skill} 技能）`)
-      : tr(`${preset.name} enabled`, `已启用 ${preset.name} 插件`));
+    toast(tr(`Enabled ${presets.length} built-in Windows plugins`,
+      `已一键启用全部 ${presets.length} 个 Windows 内置插件与配套技能`));
   };
 
   const draw = () => {
@@ -168,13 +182,24 @@ export async function render(body, sid, ui) {
     // Highlight built-in plugins that have not been enabled yet so users can activate them in one click.
     const installedNames = new Set((data.items || []).map((s) => s.name));
     const missingBuiltins = (data.presets || []).filter((p) => p.builtin && !installedNames.has(p.name));
-    for (const preset of missingBuiltins) {
-      const badge = el("span", "mcp-badge stdio", tr("Built-in", "内置插件"));
-      const enableBtn = button(tr("Enable plugin", "一键启用"), () => enablePresetNow(preset));
-      const row = card(tr(preset.label, preset.label_zh), tr(preset.description, preset.description_zh),
-        badge, enableBtn);
-      row.dataset.builtinPreset = preset.name;
-      nodes.push(row);
+    if (missingBuiltins.length) {
+      const box = el("div", "settings-block");
+      const allBtn = missingBuiltins.length > 1
+        ? [button(tr("Enable all built-in", "一键全部启用"), () => enableAllBuiltins(missingBuiltins))]
+        : [];
+      box.append(heading(
+        tr("Built-in Windows plugins (zero external dependencies)", "Windows 内置必备插件（零外部依赖）"),
+        ...allBtn,
+      ));
+      for (const preset of missingBuiltins) {
+        const badge = el("span", "mcp-badge stdio", tr("Built-in", "内置插件"));
+        const enableBtn = button(tr("Enable plugin", "一键启用"), () => enablePresetNow(preset));
+        const row = card(tr(preset.label, preset.label_zh), tr(preset.description, preset.description_zh),
+          badge, enableBtn);
+        row.dataset.builtinPreset = preset.name;
+        box.append(row);
+      }
+      nodes.push(box);
     }
 
     if (mode === "presets") {
