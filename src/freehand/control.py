@@ -406,7 +406,12 @@ class Controller:
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
-                "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
+                "efforts": session.model_efforts(
+                    cfg,
+                    (self.pending.get("connection") or {}).get("model")
+                    if isinstance(self.pending.get("connection"), dict)
+                    else self.pending.get("model") or cfg.get("model"),
+                ),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
@@ -756,9 +761,10 @@ class Controller:
                 self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
 
     def apply_pending(self) -> str | None:
-        """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        """The model, connection, or effort chosen while the turn ran, set now that it is over."""
         pending, self.pending = self.pending, {}
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        order = {"connection": 0, "model": 1, "reasoning_effort": 2}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 9)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
@@ -1204,9 +1210,95 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
+    def switch_connection(self, connection_id: str, model: str | None = None) -> None:
+        """Move this session to another saved connection (and model), converting transcript format if needed."""
+        from copy import deepcopy
+        from freehand import connections
+        from freehand.runtime import providers
+
+        cid = str(connection_id or "").strip()
+        if not cid:
+            raise ControlError("connection id is required.")
+        data = connections.materialize(session.read_settings())
+        profile = data["connections"].get(cid)
+        if not isinstance(profile, dict) or not isinstance(profile.get("config"), dict):
+            raise ControlError(f"No saved connection with id {cid!r}.")
+        target_cfg = deepcopy(profile["config"])
+        provider = str(target_cfg.get("provider") or providers.RESPONSES)
+        picked = str(model or "").strip()
+        if not picked:
+            saved_list = profile.get("models") if isinstance(profile.get("models"), list) else []
+            picked = str(target_cfg.get("model") or session.DEFAULT_MODELS.get(provider)
+                         or (saved_list[0] if saved_list else "") or "").strip()
+        if not picked:
+            raise ControlError(f"Choose a model for {profile.get('name') or cid}.")
+        gw = target_cfg.get("gateway")
+        if gw:
+            route = session.gateway_route(picked, gw)
+            target_cfg.update(route)
+            provider = str(target_cfg.get("provider") or provider)
+
+        with self.lock:
+            if self.busy:
+                self.pending["connection"] = {"id": cid, "model": picked}
+                self.pending.pop("model", None)
+                return
+
+        self.suggestions.cancel()
+        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        # Strip stale provider/connection keys from the previous source while keeping reasoning_effort for fitting.
+        prev_effort = cfg.get("reasoning_effort")
+        for k in session.CONNECTION_SETTINGS:
+            if k != "reasoning_effort":
+                cfg.pop(k, None)
+        next_fields: dict[str, Any] = {
+            **target_cfg,
+            "connection_id": cid,
+            "provider": provider,
+            "model": picked,
+        }
+        if prev_effort is not None and "reasoning_effort" not in next_fields:
+            next_fields["reasoning_effort"] = prev_effort
+        merged = {**cfg, **next_fields}
+        changes = {**next_fields, **session.model_changes(merged, picked)}
+
+        if provider != self.agent.provider.name:
+            extra = {k: v for k, v in changes.items() if k not in ("model", "provider")}
+            for k in session.CONNECTION_SETTINGS:
+                if k not in changes:
+                    self.agent.cfg.pop(k, None)
+            try:
+                self.agent.switch_api(picked, provider, **extra)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
+        else:
+            for k in session.CONNECTION_SETTINGS:
+                if k not in changes:
+                    self.agent.cfg.pop(k, None)
+            self.agent.cfg.update(changes)
+            if hasattr(self.agent.provider, "close"):
+                self.agent.provider.close()
+            self.agent._last_wire = None
+            self.agent._keepalive_off = False
+            self.agent.request_ends = []
+            self.agent.load_prompt()
+
+        cfg.update(changes)
+        session._atomic_write_json(self.dir / "config.json", cfg)
+        self.mine()
+
     def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
+        """The model, connection, or reasoning effort of this session. Chosen while the model works, it is set when
+        the turn is over: a turn does not change model halfway."""
+        if key == "connection":
+            if isinstance(value, str):
+                self.switch_connection(value)
+                return
+            if isinstance(value, dict) and isinstance(value.get("id"), str):
+                model = value.get("model")
+                self.switch_connection(value["id"], model if isinstance(model, str) else None)
+                return
+            raise ControlError("connection requires an object with 'id' (and optional 'model').")
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)

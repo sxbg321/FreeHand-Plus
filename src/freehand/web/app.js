@@ -424,6 +424,7 @@ function applyTheme(theme = "dark") {
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
 function closeMenus() {
   document.querySelectorAll(".pop").forEach((p) => { if (p._cleanup) p._cleanup(); p.remove(); });
+  document.querySelectorAll(".model-modal-backdrop").forEach((b) => b.remove());
   document.querySelectorAll("[data-menu].open").forEach((b) => b.classList.remove("open"));
   view.menuFrom?.setAttribute("aria-expanded", "false");
   view.menuFrom = null;
@@ -4890,11 +4891,29 @@ const chooseModel = guard(async (picked) => {
   rememberModel(picked);
 });
 
-// Picking another connection's model on the new-session page makes that connection the default, as Settings'
-// "Make default" does, and keeps the picked model pending for the first message. A connection that has no default
-// model (the server's own rule: its saved model, or the provider's default) is activated with the picked model in
-// one request; the server sets only the model on the stored profile, so edits made elsewhere are never overwritten.
+// Picking another connection's model switches either the default connection for a new session or the active
+// open session's connection/source directly (converting transcript format on the server when the API changes).
 const chooseConnectionModel = guard(async (connection, model) => {
+  const zh = document.documentElement.lang === "zh-CN";
+  if (view.session) {
+    const before = effortNow();
+    closeMenus();
+    const res = await api(at("config"), { key: "connection", value: { id: connection.id, model } });
+    setState(res.state);
+    view.models = null;
+    view.modelsScope = null;
+    view.modelsError = null;
+    syncModels();
+    prefetchModels().catch(() => {});
+    rememberModel(model, connection.id);
+    toast(view.state.busy
+      ? (zh ? `已预约切换至 ${connection.name} · ${model}（下条消息生效）`
+        : `Switching to ${connection.name} · ${model} on your next message`)
+      : (zh ? `已切换来源：${connection.name} · ${model}` : `Switched to ${connection.name} · ${model}`)
+        + effortChange(before, model));
+    input.focus();
+    return;
+  }
   const hasDefault = Boolean(connection.config.model || connection.default_model);
   await api("/api/workbench/connection", { operation: "activate", id: connection.id,
     ...(hasDefault ? {} : { model }) });
@@ -4930,6 +4949,32 @@ function effortChange(before, model) {
     + `${offered.map((e) => effortName(e, offered)).join(", ")})`;
 }
 
+const MODEL_MODAL_THRESHOLD = 5;
+
+function inferModelVendor(id, fallback = "") {
+  const raw = String(id || "").trim();
+  const slash = raw.indexOf("/");
+  if (slash > 0) return raw.slice(0, slash);
+  const low = raw.toLowerCase();
+  if (/^(gpt-|o[134](-|$)|chatgpt-|codex-)/.test(low)) return "OpenAI";
+  if (/^claude/.test(low)) return "Anthropic";
+  if (/^gemini/.test(low)) return "Google";
+  if (/^deepseek/.test(low)) return "DeepSeek";
+  if (/^(qwen|qwq|qvq)/.test(low)) return "Qwen";
+  if (/^(kimi|moonshot)/.test(low)) return "Moonshot";
+  if (/^(glm|chatglm)/.test(low)) return "Zhipu GLM";
+  if (/^(minimax|abab)/.test(low)) return "MiniMax";
+  if (/^grok/.test(low)) return "xAI";
+  if (/^(llama|meta-)/.test(low)) return "Meta";
+  if (/^(mistral|mixtral|codestral|pixtral)/.test(low)) return "Mistral";
+  if (/^doubao/.test(low)) return "Doubao";
+  if (/^hunyuan/.test(low)) return "Hunyuan";
+  if (/^(ernie|qianfan)/.test(low)) return "Baidu";
+  if (/^step-/.test(low)) return "StepFun";
+  if (/^yi-/.test(low)) return "01.AI";
+  return fallback || "Other";
+}
+
 function pickModelAndEffort() {
   syncModels();
   const anchor = $("model");
@@ -4937,20 +4982,43 @@ function pickModelAndEffort() {
   closeMenus();
   view.menuFrom = anchor;
   anchor.setAttribute("aria-expanded", "true");
+  const zh = document.documentElement.lang === "zh-CN";
   const pop = el("div", "pop models");
   pop.setAttribute("role", "dialog");
   pop.setAttribute("aria-label", "Model and reasoning effort");
+
+  let backdrop = null;
+  let isModal = false;
+  let activeSource = "all"; // "all" | "favorites" | "main" | `conn:${id}` | `vendor:${name}`
+
+  const modalHead = el("div", "model-modal-head");
+  const modalTitle = el("h2", "", zh ? "选择模型与来源" : "Select model & source");
+  const modalMeta = el("span", "model-modal-count");
+  const modalClose = el("button", "icon model-modal-close", "×");
+  modalClose.type = "button";
+  modalClose.setAttribute("aria-label", zh ? "关闭" : "Close");
+  modalClose.addEventListener("click", () => leaveMenu());
+  modalHead.append(modalTitle, modalMeta, modalClose);
+  modalHead.hidden = true;
+
+  const sourceTabs = el("div", "model-source-tabs");
+  sourceTabs.setAttribute("role", "tablist");
+  sourceTabs.setAttribute("aria-label", zh ? "按来源筛选" : "Filter by source");
+  sourceTabs.hidden = true;
+
   const search = el("input");
   search.type = "search";
   search.placeholder = "Search models, connections or sources";
   search.setAttribute("aria-label", search.placeholder);
   search.autocomplete = "off";
   // a combobox whose options are the rows below: arrowing through them is announced and Enter on a group row
-  // switches the default connection, so the active row is named for assistive technology.
+  // switches the connection/source, so the active row is named for assistive technology.
   search.setAttribute("role", "combobox");
   search.setAttribute("aria-expanded", "true");
   search.setAttribute("aria-autocomplete", "list");
   search.setAttribute("aria-controls", "model-list");
+
+  const scrollWrap = el("div", "model-scroll-body");
   const list = el("div", "model-list");
   list.id = "model-list";
   list.setAttribute("role", "listbox");
@@ -4961,6 +5029,40 @@ function pickModelAndEffort() {
   let groupOrder = [];                                // the other saved connections, in the overview's order
   let mainName = pickerName();
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
+
+  const countTotalModels = () => {
+    let total = (view.models || []).length;
+    for (const connection of groupOrder) {
+      const d = groupData.get(connection.id);
+      if (d?.state === "ready") total += (d.models?.length || (d.current ? 1 : 0));
+    }
+    return total;
+  };
+
+  const syncModalChrome = () => {
+    const total = countTotalModels();
+    const wantModal = total > MODEL_MODAL_THRESHOLD;
+    modalMeta.textContent = zh ? `${total} 个模型` : `${total} models`;
+    if (wantModal === isModal) return;
+    isModal = wantModal;
+    pop.classList.toggle("is-modal", isModal);
+    pop.setAttribute("aria-modal", isModal ? "true" : "false");
+    modalHead.hidden = !isModal;
+    sourceTabs.hidden = !isModal;
+    if (isModal) {
+      if (!backdrop) {
+        backdrop = el("div", "model-modal-backdrop");
+        backdrop.addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          closeMenus();
+        });
+      }
+      if (!backdrop.isConnected && pop.isConnected) pop.before(backdrop);
+    } else if (backdrop?.isConnected) {
+      backdrop.remove();
+    }
+  };
+
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
   // Each connection has its own stars: a group row's are that connection's, the list above the one it runs on.
@@ -5031,7 +5133,70 @@ function pickModelAndEffort() {
     });
     return button;
   };
+
+  const renderSourceTabs = (available) => {
+    sourceTabs.replaceChildren();
+    if (!isModal) return;
+    const tabs = [];
+    const mainCount = available.size;
+    let totalCount = mainCount;
+    let favCount = [...starredOn(null)].filter((n) => available.has(n)).length;
+
+    const multiConn = groupOrder.length > 0;
+    const connEntries = [];
+    for (const connection of groupOrder) {
+      const d = groupData.get(connection.id);
+      const listSet = d?.state === "ready"
+        ? new Set(d.models?.length ? d.models : d.current ? [d.current] : [])
+        : new Set();
+      totalCount += listSet.size;
+      favCount += [...starredOn(connection)].filter((n) => listSet.has(n)).length;
+      connEntries.push({ id: `conn:${connection.id}`, label: connection.name, count: listSet.size,
+        loading: d?.state === "loading" });
+    }
+
+    tabs.push({ id: "all", label: zh ? "全部来源" : "All sources", count: totalCount });
+    if (favCount > 0) tabs.push({ id: "favorites", label: zh ? "★ 收藏" : "★ Favorites", count: favCount });
+
+    if (multiConn) {
+      tabs.push({ id: "main", label: mainName || (zh ? "当前来源" : "Current"), count: mainCount, current: true });
+      tabs.push(...connEntries);
+    } else {
+      // Single connection with >5 models: categorize by vendor/source prefix so long lists stay scannable.
+      const vendorCounts = new Map();
+      for (const name of available) {
+        const v = inferModelVendor(name, mainName);
+        vendorCounts.set(v, (vendorCounts.get(v) || 0) + 1);
+      }
+      if (vendorCounts.size > 1) {
+        for (const [v, cnt] of vendorCounts) tabs.push({ id: `vendor:${v}`, label: v, count: cnt });
+      } else {
+        tabs.push({ id: "main", label: mainName || (zh ? "当前来源" : "Current"), count: mainCount, current: true });
+      }
+    }
+
+    if (!tabs.some((t) => t.id === activeSource)) activeSource = "all";
+    for (const t of tabs) {
+      const btn = el("button", t.id === activeSource ? "source-tab on" : "source-tab");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(t.id === activeSource));
+      btn.dataset.source = t.id;
+      btn.append(el("span", "source-tab-label", t.label));
+      const badge = t.loading ? "…" : String(t.count);
+      btn.append(el("span", "source-tab-count", badge));
+      btn.addEventListener("click", () => {
+        activeSource = t.id;
+        draw();
+        place();
+        search.focus({ preventScroll: true });
+      });
+      sourceTabs.append(btn);
+    }
+  };
+
   const draw = () => {
+    syncModalChrome();
     const typed = search.value.trim(), q = typed.toLowerCase(), now = modelNow();
     // The highlighted row's identity (name and connection) survives a redraw with the same query, so a late
     // group answer cannot move it. On the first draw and whenever the query changed the initial rule runs: an
@@ -5040,20 +5205,29 @@ function pickModelAndEffort() {
     const queryChanged = lastQuery !== q;
     const prev = !queryChanged && at >= 0 && at < shown.length ? shown[at] : null;
     const matches = (name, service) => !q || `${name} ${modelLabel(name)}`.toLowerCase().includes(q)
-      || modelOrigin(name, service).toLowerCase().includes(q);
+      || modelOrigin(name, service).toLowerCase().includes(q)
+      || inferModelVendor(name, service).toLowerCase().includes(q);
     list.replaceChildren();
     const available = new Set(view.models || []);
     // Where discovery is unavailable, the configured model and explicitly typed names still work, not global history.
     if (view.models && !view.models.length && now) available.add(now);
+    renderSourceTabs(available);
+
     const favorites = starredOn(null);
     const recent = modelList("recent").filter((name) => available.has(name));
-    // With other connections' groups below, this list is one more group: named for its connection and ordered
-    // like the others, as Favorites/Recent/All models headings would read as every connection's.
     const grouped = groupOrder.length > 0;
-    shown = ordered(null, available).filter((name) => matches(name, mainName))
-      .map((name) => ({ name, connection: null }));
+    const vendorFilter = activeSource.startsWith("vendor:") ? activeSource.slice(7) : "";
+    const showMain = activeSource === "all" || activeSource === "main" || activeSource === "favorites" || Boolean(vendorFilter);
+
+    shown = [];
+    if (showMain) {
+      let mainRows = ordered(null, available).filter((name) => matches(name, mainName));
+      if (activeSource === "favorites") mainRows = mainRows.filter((name) => favorites.has(name));
+      if (vendorFilter) mainRows = mainRows.filter((name) => inferModelVendor(name, mainName) === vendorFilter);
+      shown = mainRows.map((name) => ({ name, connection: null }));
+    }
     // Searching another connection or prefix should highlight its models, not offer the source as a custom ID.
-    if (typed && !shown.length) {
+    if (typed && !shown.length && showMain && activeSource !== "favorites" && !vendorFilter) {
       const sourceMatch = groupOrder.some(({ id, name }) => {
         const data = groupData.get(id);
         if (name.toLowerCase().includes(q)) return true;
@@ -5062,22 +5236,63 @@ function pickModelAndEffort() {
       });
       if (!sourceMatch) shown.push({ name: typed, connection: null });
     }
-    if (grouped && (shown.length || !q)) {
+    if (showMain && grouped && (shown.length || (!q && activeSource !== "favorites"))) {
       const heading = el("h3", "model-heading");
-      heading.append(mainName, " · ", el("span", "", "Default"));
+      const badgeText = view.session ? (zh ? "当前" : "Current") : (zh ? "默认" : "Default");
+      heading.append(mainName, " · ", el("span", "", badgeText));
       list.append(heading);
     }
-    if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
-    let section = "";
-    shown.forEach((row, i) => {
-      const name = row.name, listed = available.has(name);
-      const group = listed && favorites.has(name) ? "Favorites" : recent.includes(name) ? "Recent" : "All models";
-      if (!grouped && group !== section) { list.append(el("h3", "model-heading", group)); section = group; }
-      list.append(modelRow(name, listed, null, i));
-    });
-    if (view.models && !view.models.length && !typed) {
+    if (showMain && !view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
+
+    const groupByVendor = isModal && !grouped && showMain && activeSource === "all" && !q;
+    if (groupByVendor && shown.length) {
+      const byVendor = new Map();
+      for (const row of shown) {
+        const v = inferModelVendor(row.name, mainName);
+        if (!byVendor.has(v)) byVendor.set(v, []);
+        byVendor.get(v).push(row);
+      }
+      if (byVendor.size > 1) {
+        const reordered = [];
+        for (const [vendor, rows] of byVendor) {
+          list.append(el("h3", "model-heading", `${vendor} (${rows.length})`));
+          const grid = el("div", "model-grid");
+          for (const row of rows) {
+            const idx = reordered.length;
+            reordered.push(row);
+            grid.append(modelRow(row.name, available.has(row.name), null, idx));
+          }
+          list.append(grid);
+        }
+        shown = reordered;
+      } else {
+        const grid = el("div", "model-grid");
+        shown.forEach((row, i) => grid.append(modelRow(row.name, available.has(row.name), null, i)));
+        list.append(grid);
+      }
+    } else {
+      let section = "";
+      let grid = isModal ? el("div", "model-grid") : null;
+      const flushGrid = () => {
+        if (grid && grid.childElementCount) { list.append(grid); grid = el("div", "model-grid"); }
+      };
+      shown.forEach((row, i) => {
+        const name = row.name, listed = available.has(name);
+        const group = listed && favorites.has(name) ? "Favorites" : recent.includes(name) ? "Recent" : "All models";
+        if (!grouped && group !== section) {
+          flushGrid();
+          list.append(el("h3", "model-heading", group));
+          section = group;
+        }
+        (grid || list).append(modelRow(name, listed, null, i));
+      });
+      flushGrid();
+    }
+    if (showMain && view.models && !view.models.length && !typed) {
       list.append(el("p", "empty", "This service does not list its models. Type a model's name to use it."));
     }
+    list.hidden = !list.childElementCount;
+
     // The same filter over the other connections' groups, each fetched on its own below. Groups are drawn in the
     // order their answers arrived, the still-loading ones below: a late answer appends its rows, it never inserts
     // them above rows already shown (a click aimed at one row then cannot land on another).
@@ -5087,24 +5302,37 @@ function pickModelAndEffort() {
     const loading = groupOrder.filter((connection) => groupData.get(connection.id)?.state === "loading");
     const order = [...settled, ...loading];
     order.forEach((connection) => {
+      if (activeSource !== "all" && activeSource !== "favorites" && activeSource !== `conn:${connection.id}`) return;
       const data = groupData.get(connection.id);
       const group = el("div", "model-group");
       group.setAttribute("role", "group");
       if (data.state === "loading") {
+        if (activeSource === "favorites") return;
         group.append(el("p", "empty", "Loading models…"));
       } else if (data.state === "setup") {
+        if (activeSource === "favorites") return;
         group.append(el("p", "empty", "Add a key or sign in under Settings → Models."));
       } else if (data.state === "error") {
+        if (activeSource === "favorites") return;
         group.append(el("p", "empty", data.message));   // the server's message, not a silent disappearance
       } else {
         const listed = new Set(data.models);
         if (!listed.size && data.current) listed.add(data.current);
-        group.append(...ordered(connection, listed).filter((name) => matches(name, connection.name)).map((name) => {
+        let filtered = ordered(connection, listed).filter((name) => matches(name, connection.name));
+        if (activeSource === "favorites") {
+          const favSet = starredOn(connection);
+          filtered = filtered.filter((name) => favSet.has(name));
+        }
+        const host = isModal ? el("div", "model-grid") : group;
+        filtered.forEach((name) => {
           const index = shown.length;
           shown.push({ name, connection });
-          return modelRow(name, listed.has(name), connection, index);
-        }));
-        if (!data.models.length && !q) group.append(el("p", "empty", "This connection lists no models."));
+          host.append(modelRow(name, listed.has(name), connection, index));
+        });
+        if (isModal && host.childElementCount) group.append(host);
+        if (!data.models.length && !q && activeSource !== "favorites") {
+          group.append(el("p", "empty", "This connection lists no models."));
+        }
       }
       if (!group.childElementCount) return;              // the search filtered the group out, heading included
       const heading = el("h3", "model-heading", connection.name);
@@ -5171,25 +5399,31 @@ function pickModelAndEffort() {
     }
     efforts.append(row);
   }
-  pop.append(search, list, efforts);
+  scrollWrap.append(list);
+  pop.append(modalHead, search, sourceTabs, scrollWrap, efforts);
   const place = () => {
+    syncModalChrome();
+    if (isModal) {
+      pop.style.left = "";
+      pop.style.top = "";
+      pop.style.transformOrigin = "";
+      list.style.maxHeight = "";
+      groups.style.maxHeight = "";
+      groups.style.height = "";
+      return;
+    }
     const box = anchor.getBoundingClientRect();
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;
     if (groupOrder.length) {
-      // With groups, both boxes share the room: the list keeps at least 120px and the groups get the rest, up to
-      // 220px. Their heights are fixed from here on, so the panel's size and position stay put while the groups
-      // load and answers only fill the reserved space.
       const fixed = pop.offsetHeight - list.offsetHeight - groups.offsetHeight;
       const budget = room - fixed;
       groups.style.maxHeight = `${Math.max(0, Math.min(220, budget - 120))}px`;
-      // Once discovery has settled a filter need not leave a blank pane below its matches.
       const filtering = search.value.trim() && groupOrder.every(({ id }) => groupData.get(id).state !== "loading");
       groups.style.height = filtering ? "auto" : groups.style.maxHeight;
       list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
     } else {
       list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
     }
-    // A shorter result list should not jump across the composer while typing.
     const below = innerHeight - box.bottom > box.top && box.bottom + 6 + pop.offsetHeight < innerHeight;
     const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
@@ -5198,22 +5432,25 @@ function pickModelAndEffort() {
   };
   draw();
   document.body.append(pop);
+  if (isModal && backdrop && !backdrop.isConnected) pop.before(backdrop);
   place();
   search.focus({ preventScroll: true });
   watchMenu(pop, anchor);
+  const baseCleanup = pop._cleanup;
+  pop._cleanup = () => {
+    if (baseCleanup) baseCleanup();
+    if (backdrop?.isConnected) backdrop.remove();
+  };
   prefetchModels().then(() => { if (pop.isConnected) { draw(); place(); } });
-  if (!view.session) {
-    // The other saved connections' models, one request per connection so a slow one does not hold the others
-    // back — the default list's own request included. Only this panel's latest answers are drawn (guarded like
-    // prefetchModels is), so an answer arriving after the panel was closed or reopened, or after the context
-    // changed, is dropped.
+  {
+    // Load all saved connections in both new and active conversations so the user can switch model sources anytime.
     const context = modelsContext();
     const loadGroups = async () => {
       const current = () => pop.isConnected && modelsContext() === context;
       const appendGroups = () => {
         groups.setAttribute("role", "listbox");
         groups.setAttribute("aria-label", "Other connections' models");
-        pop.insertBefore(groups, efforts);
+        scrollWrap.append(groups);
         search.setAttribute("aria-controls", "model-list model-groups");
       };
       let overview;
@@ -5231,7 +5468,6 @@ function pickModelAndEffort() {
       const sceneItems = overview.scene_profiles?.items || [];
       if (sceneItems.length) {
         const bar = el("div", "scene-profile-bar");
-        const zh = document.documentElement.lang === "zh-CN";
         bar.append(el("span", "sub", zh ? "场景档" : "Scenes"));
         for (const sp of sceneItems) {
           const btn = el("button", sp.id === overview.scene_profiles?.active ? "scene-pill on" : "scene-pill",
@@ -5241,27 +5477,37 @@ function pickModelAndEffort() {
             .filter(Boolean).join(" · ");
           btn.addEventListener("click", guard(async () => {
             closeMenus();
-            const res = await api("/api/workbench/scene-profile", { operation: "apply", id: sp.id });
-            const latest = await loadOverview();
-            if (res.model) chooseNext("model", res.model, latest.models_scope);
-            if (res.reasoning_effort) chooseNext("reasoning_effort", res.reasoning_effort);
-            toast(zh ? `已切换场景档：${res.applied}（${res.model}）` : `Switched to ${res.applied} (${res.model})`);
+            if (view.session && sp.connection_id) {
+              const r = await api(at("config"), {
+                key: "connection",
+                value: { id: sp.connection_id, ...(sp.model ? { model: sp.model } : {}) },
+              });
+              setState(r.state);
+              if (sp.reasoning_effort) {
+                setState((await api(at("config"), { key: "reasoning_effort", value: sp.reasoning_effort })).state);
+              }
+              view.models = null; view.modelsScope = null; syncModels(); prefetchModels().catch(() => {});
+              toast(zh ? `已切换场景档：${sp.name}（${sp.model || ""}）` : `Switched to ${sp.name}`);
+            } else {
+              const res = await api("/api/workbench/scene-profile", { operation: "apply", id: sp.id });
+              const latest = await loadOverview();
+              if (res.model) chooseNext("model", res.model, latest.models_scope);
+              if (res.reasoning_effort) chooseNext("reasoning_effort", res.reasoning_effort);
+              toast(zh ? `已切换场景档：${res.applied}（${res.model}）` : `Switched to ${res.applied} (${res.model})`);
+            }
             input.focus();
           }));
           bar.append(btn);
         }
-        pop.insertBefore(bar, list);
+        pop.insertBefore(bar, scrollWrap);
         place();
       }
-      // Every overview item is a real connection (Settings' "Your connections" lists them all, the legacy
-      // "current" profile included); only the active one is already the default list above.
-      const others = (overview.items || []).filter((item) => item.id !== overview.active);
-      if (!others.length) return;                     // one connection: the panel is exactly as before
-      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || mainName;
+      const activeId = view.session ? pickerConnection() : overview.active;
+      const others = (overview.items || []).filter((item) => item.id !== activeId);
+      if (!others.length) return;
+      mainName = (overview.items || []).find((item) => item.id === activeId)?.name || mainName;
       groupOrder = others;
       others.forEach((connection) => {
-        // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists
-        // without a key (the same rule ui._fetch_models uses; its route error, if any, shows inline).
         const canList = connection.credential?.ready || connection.config.provider === "openai-chat";
         groupData.set(connection.id, canList ? { state: "loading" } : { state: "setup", seq: seq++ });
       });
@@ -5275,11 +5521,13 @@ function pickModelAndEffort() {
           if (!own()) return;
           groupData.set(connection.id, { state: "ready", models: got.models || [], current: got.current,
                                          seq: seq++ });
-          draw();                                      // the layout is fixed: answers only fill their group's rows
+          draw();
+          place();
         }).catch((err) => {
           if (!own()) return;
           groupData.set(connection.id, { state: "error", message: err.message, seq: seq++ });
           draw();
+          place();
         });
       });
     };
