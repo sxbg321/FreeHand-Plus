@@ -20,10 +20,12 @@ elicitation) are answered "not supported".
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import queue
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -307,16 +309,23 @@ class Client:
         return self.request("tools/call", {"name": tool, "arguments": arguments})
 
 
+def _use_tcp_daemon() -> bool:
+    """Use authenticated 127.0.0.1 TCP on Windows where AF_UNIX lacks unlink/chmod semantics."""
+    return os.name == "nt" or not hasattr(socket, "AF_UNIX")
+
+
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
-    """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
+    """Stable endpoint path for a persistent stdio server (changes when its command, args or env change)."""
     sig = hashlib.sha256(json.dumps({
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
     }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
+    if _use_tcp_daemon():
+        return root / f"{short}-{sig}.json"
+    # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     path = root / f"{short}-{sig}.sock"
     if len(os.fsencode(path)) > 96:
         path = Path(tempfile.gettempdir()) / f"fh-mcp-{os.getuid() if hasattr(os, 'getuid') else 0}-{sig}.sock"
@@ -326,20 +335,43 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
 def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
     if isinstance(timeout, bool) or not (0 < timeout < float("inf")):
         raise McpError("timeout must be a positive finite number")
-    body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    req_payload = dict(payload)
     buf = bytearray()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
+    if _use_tcp_daemon():
         try:
-            s.connect(str(sock_path))
-            s.sendall(body)
-            s.shutdown(socket.SHUT_WR)
-            while chunk := s.recv(65536):
-                buf.extend(chunk)
-        except TimeoutError:
-            raise McpError(f"no answer from the server in {timeout:g} seconds") from None
-        except OSError as exc:
-            raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
+            meta = json.loads(sock_path.read_text(encoding="utf-8"))
+            port = int(meta["port"])
+            token = str(meta["token"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise McpError(f"the persistent MCP proxy could not be reached ({exc})") from None
+        req_payload["_token"] = token
+        body = (json.dumps(req_payload, ensure_ascii=False) + "\n").encode("utf-8")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            try:
+                s.connect(("127.0.0.1", port))
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+            except TimeoutError:
+                raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+            except OSError as exc:
+                raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
+    else:
+        body = (json.dumps(req_payload, ensure_ascii=False) + "\n").encode("utf-8")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            try:
+                s.connect(str(sock_path))
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+            except TimeoutError:
+                raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+            except OSError as exc:
+                raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
     raw = buf.decode("utf-8", "replace").strip()
     if not raw:
         raise McpError("the persistent MCP proxy closed without answering")
@@ -373,20 +405,29 @@ def _unlink_socket(path: Path, ident: tuple[int, int] | None) -> None:
 
 
 def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S) -> int:
-    """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
-    if not hasattr(socket, "AF_UNIX"):
-        return 1
+    """Keep one stdio MCP server alive behind a private Unix socket or authenticated loopback TCP port."""
     sock_path = _socket_path(name, spec)
     sock_path.unlink(missing_ok=True)
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    tcp_mode = _use_tcp_daemon()
+    token = secrets.token_hex(24) if tcp_mode else ""
     sock_id: tuple[int, int] | None = None
-    old_umask = os.umask(0o177)
-    try:
-        srv.bind(str(sock_path))
+    if tcp_mode:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        port = int(srv.getsockname()[1])
+        tmp = sock_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"port": port, "token": token, "pid": os.getpid()}), encoding="utf-8")
+        os.replace(tmp, sock_path)
         sock_id = _socket_id(sock_path)
-        os.chmod(sock_path, 0o600)
-    finally:
-        os.umask(old_umask)
+    else:
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)
+        try:
+            srv.bind(str(sock_path))
+            sock_id = _socket_id(sock_path)
+            os.chmod(sock_path, 0o600)
+        finally:
+            os.umask(old_umask)
     srv.listen(16)
     srv.settimeout(1.0)
     lock = threading.Lock()
@@ -417,6 +458,9 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                         buf += chunk
                     try:
                         req = json.loads(buf.decode("utf-8", "replace") or "{}")
+                        if tcp_mode and not hmac.compare_digest(str(req.get("_token") or ""), token):
+                            conn.sendall(b'{"error":"unauthorized"}\n')
+                            continue
                         op = req.get("op")
                         req_timeout = req.get("timeout")
                         with lock:
@@ -476,9 +520,18 @@ class PersistentClient:
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
-        subprocess.Popen(command, env=pylaunch.child_env(),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        popen_kwargs: dict[str, Any] = {
+            "env": pylaunch.child_env(),
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            popen_kwargs["creationflags"] = flags
+        else:
+            popen_kwargs["start_new_session"] = True
+        subprocess.Popen(command, **popen_kwargs)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():
@@ -506,11 +559,11 @@ class PersistentClient:
 
 
 def open_client(name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> Any:
-    """Use PersistentClient when *spec* opts into persistent stdio mode on a POSIX host, else a fresh Client."""
+    """Use PersistentClient when *spec* opts into persistent stdio mode, else a fresh Client."""
     if "_acp_socket" in spec:
         from freehand.acp_mcp import Remote
         return Remote(name, spec, timeout)
-    if spec.get("persistent") and not spec.get("url") and hasattr(socket, "AF_UNIX"):
+    if spec.get("persistent") and not spec.get("url"):
         return PersistentClient(name, spec, timeout=timeout)
     return Client(name, spec, timeout=timeout)
 

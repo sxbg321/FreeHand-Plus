@@ -325,12 +325,102 @@ def test_web_mcp_panel_enables_builtin_computer_plugin_in_one_click(client, chro
     page.wait_for("Boolean(dialog.querySelector('[data-section=mcp] .mcp-server-wrap'))")
     assert page.eval("dialog.querySelector('[data-builtin-preset=computer]') === null")
 
-    # Click "Test & tools" and verify all 25 built-in computer tools load.
+    # Click "Test & tools" and verify all 28 built-in computer tools load.
     page.eval("Array.from(dialog.querySelectorAll('[data-section=mcp] .mcp-server-wrap button'))"
               ".find(b => /Test|测试/.test(b.textContent)).click()")
-    page.wait_for("dialog.querySelectorAll('[data-section=mcp] .mcp-tool-item').length >= 25", timeout=15)
+    page.wait_for("dialog.querySelectorAll('[data-section=mcp] .mcp-tool-item').length >= 28", timeout=15)
 
     # Companion skill should have been installed automatically.
     page.eval("dialog.querySelector('nav [data-tab=skills]').click()")
     page.wait_for("dialog.querySelector('[data-section=skills]').textContent.includes('computer-control')")
     assert not page.exceptions
+
+
+def test_high_speed_tools_snapshot_batch_and_wait_for_change():
+    class DynamicCaptureBackend(computer.MockBackend):
+        def __init__(self) -> None:
+            super().__init__(1280, 720)
+            self._frame = 0
+
+        def capture(self, bbox: tuple[int, int, int, int]) -> Image.Image:
+            self._frame += 1
+            color = (30, 40, 50) if self._frame <= 2 else (220, 230, 240)
+            return Image.new("RGB", (max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])), color)
+
+    backend = DynamicCaptureBackend()
+    ctrl = computer.ComputerController(backend)
+
+    # Single-call screen_snapshot returns fast JPEG + foreground window + cursor + UIA controls.
+    snap = ctrl.call_tool("screen_snapshot", {"annotate_ui": True})
+    assert snap["content"][0]["mimeType"] == "image/jpeg"
+    snap_meta = _json_payload(snap)
+    assert snap_meta["foreground_window"]["title"] == "Notepad - scratch.txt"
+    assert len(snap_meta["ui_elements"]) == 3
+
+    # wait_for_change triggers on the first frame whose pixels differ significantly.
+    backend._frame = 0
+    changed = ctrl.call_tool("wait_for_change", {
+        "timeout": 2.0, "interval": 0.05, "threshold": 0.05, "screenshot_after": True,
+    })
+    assert changed["content"][0]["mimeType"] == "image/jpeg"
+    chg_meta = _json_payload(changed)
+    assert chg_meta["changed"] is True and chg_meta["polls"] == 2 and chg_meta["diff_ratio"] > 0.5
+
+    # action_batch runs multiple steps in one call and attaches post-action JPEG screenshot.
+    batched = ctrl.call_tool("action_batch", {
+        "actions": [
+            {"tool": "mouse_move", "args": {"x": 150, "y": 200}},
+            {"tool": "mouse_click", "args": {"button": "left"}},
+            {"tool": "key_type", "args": {"text": "fast batch"}},
+            {"tool": "key_press", "args": {"keys": "enter"}},
+        ],
+        "delay_ms": 0,
+        "screenshot_after": True,
+    })
+    assert batched["content"][0]["mimeType"] == "image/jpeg"
+    b_meta = _json_payload(batched)
+    assert b_meta["ok"] is True and b_meta["completed"] == 4 and b_meta["total"] == 4
+
+    # stop_on_error halts on first error, and nested action_batch is rejected.
+    stopped = _json_payload(ctrl.call_tool("action_batch", {
+        "actions": [
+            {"tool": "mouse_move", "args": {"x": 99999, "y": 1}},
+            {"tool": "key_press", "args": {"keys": "enter"}},
+        ],
+        "delay_ms": 0,
+        "stop_on_error": True,
+    }))
+    assert stopped["ok"] is False and stopped["completed"] == 1 and stopped["steps"][0]["ok"] is False
+    with pytest.raises(computer.ComputerError, match="Nested action_batch"):
+        ctrl.call_tool("action_batch", {"actions": [{"tool": "action_batch", "args": {}}]})
+
+
+def test_persistent_computer_daemon_reuses_hot_process_across_calls(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "fh-home"))
+    monkeypatch.setenv("FREEHAND_COMPUTER_BACKEND", "mock")
+    spec = {"command": mcp.BUILTIN_PYTHON, "args": ["-m", "freehand.plus.computer_mcp"], "persistent": True}
+    session.write_settings({"mcp_servers": {"computer": spec}})
+
+    sock_path = mcp._socket_path("computer", spec)
+    try:
+        with mcp.open_client("computer", spec, timeout=20) as c1:
+            assert isinstance(c1, mcp.PersistentClient)
+            tools = c1.tools()
+            assert len(tools) == len(computer.TOOL_DEFINITIONS)
+            res1 = _json_payload(c1.call("screen_info", {}))
+            assert res1["platform"] == "MockOS"
+        # Second client hits the already-running warm daemon immediately.
+        assert sock_path.exists()
+        with mcp.open_client("computer", spec, timeout=20) as c2:
+            res2 = _json_payload(c2.call("action_batch", {
+                "actions": [{"tool": "mouse_move", "args": {"x": 100, "y": 100}}],
+                "delay_ms": 0,
+            }))
+            assert res2["ok"] is True and res2["completed"] == 1
+    finally:
+        if sock_path.exists():
+            try:
+                mcp._sock_call(sock_path, {"op": "stop"}, timeout=3.0)
+            except Exception:
+                pass
+

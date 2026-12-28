@@ -65,17 +65,18 @@ MCP_PRESETS: list[dict[str, Any]] = [
         "id": "computer",
         "name": "computer",
         "builtin": True,
+        "persistent": True,
         "companion_skill": "computer-control",
         "label": "Computer Control (Built-in)",
         "label_zh": "电脑操控增强版（内置插件）",
         "description": (
-            "Full Windows desktop control (25 tools): UI Automation tree & control invoke, native offline OCR "
-            "& click-by-text, Set-of-Mark annotated screenshots, mouse/keyboard/Chinese input, app launcher, "
-            "windows, processes, clipboard & system info. Zero external dependencies."
+            "High-speed persistent Windows desktop control (28 tools): warm UI Automation & native offline OCR, "
+            "single-call screen_snapshot, multi-step action_batch, smart wait_for_change, fast JPEG screenshots, "
+            "mouse/keyboard/Chinese input, app launcher, windows, processes & clipboard. Zero external dependencies."
         ),
         "description_zh": (
-            "Windows 全能力电脑操控（25 个工具）：UI Automation 控件树识别与直点、系统内置中英离线 OCR 识字点击、"
-            "Set-of-Mark 控件编号截图、鼠标/键盘/中文输入、应用启动、窗口与进程管理、剪贴板与系统监控，零外部依赖。"
+            "高速常驻 Windows 电脑操控（28 个工具）：热启动 UI Automation 与中英离线 OCR、单次观测 screen_snapshot、"
+            "多步原子批处理 action_batch、画面变化智能等待 wait_for_change、极速 JPEG 截图与键鼠/窗口/应用控制，零外部依赖。"
         ),
         "kind": "stdio",
         "command": mcp.BUILTIN_PYTHON,
@@ -257,18 +258,16 @@ SKILL_TEMPLATES: list[dict[str, str]] = [
             "# Computer Control\n\n"
             "When the user asks you to inspect or operate Windows desktop applications, "
             "use the `computer` MCP server.\n\n"
-            "## Preferred Strategy (Most Reliable First)\n"
-            "1. **Launch & focus apps cleanly**: use `launch_app` (supports aliases like `notepad`, `calc`, `msedge`, "
-            "`explorer`, `settings`, Start Menu names, or file paths) and `list_windows` / `focus_window` / "
-            "`wait_for_window`.\n"
-            "2. **Prefer UI Automation over blind pixel clicks**: call `ui_tree` or `ui_find` to discover buttons, "
-            "menus, and text boxes, then call `ui_click` or `ui_set_value` directly.\n"
-            "3. **Use native OCR when UIA has no tree**: call `ocr_screen` to read text on canvas/legacy apps, or "
-            "`click_text` to click a visible label directly.\n"
-            "4. **Visual verification**: call `screenshot` with `annotate_ui: true` (Set-of-Mark boxes) or "
-            "`grid: true` (screen pixel coordinates), inspect the saved image, then act and verify with a fresh shot.\n"
-            "5. **Text & shortcuts**: use `key_type` for English/Chinese text and `key_press` for hotkeys (`ctrl+s`, "
-            "`alt+tab`, `win+r`).\n"
+            "## High-Speed Workflow (Minimize Round-Trips)\n"
+            "1. **Observe in ONE call**: call `screen_snapshot` (fast JPEG + active window + numbered UI Automation "
+            "controls) instead of calling `screen_info`, `ui_tree`, and `screenshot` separately.\n"
+            "2. **Batch deterministic steps**: use `action_batch` (with `screenshot_after: true`) to run sequences "
+            "like `focus_window` -> `ui_set_value` -> `key_press` -> `wait_for_change` in ONE single call.\n"
+            "3. **Never blind-sleep**: use `wait_for_change` or `wait_for_window` instead of fixed `wait(3)`.\n"
+            "4. **Prefer UI Automation & shortcuts**: use `ui_click` / `ui_set_value` / `key_press` (`ctrl+s`, "
+            "`alt+tab`, `win+r`) over blind pixel clicking; use `ocr_screen` / `click_text` on canvas/legacy apps.\n"
+            "5. **Fast screenshots**: pass `format: \"jpeg\"` and `max_width: 1024` for fast encoding and "
+            "vision speed.\n"
             "6. **Safety**: confirm with the user before destructive GUI actions (deleting files, payments, sending "
             "external messages, or `kill_process`).\n"
         ),
@@ -471,11 +470,14 @@ def _validate_mcp_spec(data: dict[str, Any]) -> dict[str, Any]:
         env = _clean_pairs(data.get("env"), "env")
         cwd = data.get("cwd")
         require(cwd is None or (isinstance(cwd, str) and len(cwd.strip()) <= 1000), "Invalid working directory.")
+        persistent = data.get("persistent")
+        require(persistent is None or type(persistent) is bool, "persistent must be true or false.")
         spec = {
             "command": cmd.strip(),
             "args": list(raw_args),
             **({"env": env} if env else {}),
             **({"cwd": cwd.strip()} if isinstance(cwd, str) and cwd.strip() else {}),
+            **({"persistent": True} if persistent else {}),
         }
     if disabled:
         spec["disabled"] = True
@@ -539,6 +541,7 @@ def list_mcp() -> dict[str, Any]:
             "name": name,
             "kind": kind,
             "builtin": cmd == mcp.BUILTIN_PYTHON,
+            "persistent": bool(spec.get("persistent")),
             "enabled": not bool(spec.get("disabled")),
             "target": mcp.describe(spec),
             "command": cmd,

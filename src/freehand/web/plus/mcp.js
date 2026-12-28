@@ -92,6 +92,7 @@ export async function render(body, sid, ui) {
       command: preset.command || "",
       args: [...(preset.args || [])],
       env: { ...(preset.env || {}) },
+      ...(preset.persistent ? { persistent: true } : {}),
     });
     let skillAdded = false;
     if (preset.companion_skill) {
@@ -286,7 +287,8 @@ export async function render(body, sid, ui) {
           kind, enabled,
           ...(kind === "http"
             ? { url: urlBox.value.trim(), headers: hdrEd.read() }
-            : { command: cmdBox.value.trim(), args: parsedArgs, env: envEd.read(), cwd: cwdBox.value.trim() || null }),
+            : { command: cmdBox.value.trim(), args: parsedArgs, env: envEd.read(), cwd: cwdBox.value.trim() || null,
+              ...(editing.persistent ? { persistent: true } : {}) }),
         };
         await post("mcp", payload);
         data = await request("mcp");

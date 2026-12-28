@@ -17,7 +17,7 @@ import platform
 import time
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 MAX_TYPE_CHARS = 10_000
 MAX_CLIPBOARD_CHARS = 200_000
@@ -26,6 +26,7 @@ MAX_SCROLL_NOTCHES = 100
 MAX_DRAG_DURATION = 5.0
 MAX_DRAG_STEPS = 60
 MAX_REPEAT = 20
+MAX_BATCH_ACTIONS = 25
 
 # Canonical key name -> (Win32 VK code, is_extended_key)
 WIN_KEY_MAP: dict[str, tuple[int, bool]] = {
@@ -1373,7 +1374,7 @@ class ComputerController:
         orig_w, orig_h = img.size
         if max_width > 0 and orig_w > max_width:
             new_h = max(1, round(orig_h * (max_width / orig_w)))
-            img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+            img = img.resize((max_width, new_h), Image.Resampling.BILINEAR)
         if grid:
             img = _draw_coordinate_grid(img, left, top, orig_w, orig_h, grid_step)
 
@@ -1385,10 +1386,11 @@ class ComputerController:
 
         buf = io.BytesIO()
         if fmt == "jpeg":
-            img.convert("RGB").save(buf, format="JPEG", quality=quality, optimize=True)
+            img.convert("RGB").save(buf, format="JPEG", quality=quality)
             mime = "image/jpeg"
         else:
-            img.save(buf, format="PNG", optimize=True)
+            # compress_level=1 is ~7x faster than optimize=True (~25ms vs ~180ms) on desktop screenshots.
+            img.save(buf, format="PNG", compress_level=1)
             mime = "image/png"
         raw_bytes = buf.getvalue()
 
@@ -1469,8 +1471,8 @@ class ComputerController:
         button = str(args.get("button", "left")).strip().lower()
         if button not in ("left", "right", "middle"):
             raise ComputerError("button must be 'left', 'right', or 'middle'.")
-        duration = _as_float(args.get("duration", 0.25), "duration", lo=0.0, hi=MAX_DRAG_DURATION)
-        steps = _as_int(args.get("steps", 12), "steps", lo=1, hi=MAX_DRAG_STEPS)
+        duration = _as_float(args.get("duration", 0.12), "duration", lo=0.0, hi=MAX_DRAG_DURATION)
+        steps = _as_int(args.get("steps", 8), "steps", lo=1, hi=MAX_DRAG_STEPS)
 
         self.backend.mouse_move(sx, sy)
         self.backend.mouse_button(button, True)
@@ -1862,11 +1864,166 @@ class ComputerController:
             raise ComputerError("message must be a non-empty string.")
         return _json_result(self.backend.notify(title, message))
 
+    @staticmethod
+    def _frame_diff_ratio(img_a: Image.Image, img_b: Image.Image) -> float:
+        """Fast mean normalized pixel difference on 160x90 grayscale thumbnails (<2ms)."""
+        ta = img_a.convert("L").resize((160, 90), Image.Resampling.BILINEAR)
+        tb = img_b.convert("L").resize((160, 90), Image.Resampling.BILINEAR)
+        diff = ImageChops.difference(ta, tb)
+        # Fraction of pixels whose luminance changed by at least 12/255.
+        hist = diff.histogram()
+        total = max(1, sum(hist))
+        changed = sum(hist[12:])
+        return changed / total
+
+    def wait_for_change(self, args: dict[str, Any]) -> dict[str, Any]:
+        timeout = _as_float(args.get("timeout", 5.0), "timeout", lo=0.1, hi=MAX_WAIT_SECONDS)
+        interval = _as_float(args.get("interval", 0.08), "interval", lo=0.03, hi=1.0)
+        threshold = _as_float(args.get("threshold", 0.01), "threshold", lo=0.0005, hi=1.0)
+        screenshot_after = _as_bool(args.get("screenshot_after", False), "screenshot_after")
+        bbox = self._capture_bbox(args)
+
+        t0 = time.monotonic()
+        baseline = self.backend.capture(bbox)
+        deadline = t0 + timeout
+        changed = False
+        ratio = 0.0
+        polls = 0
+        while True:
+            self.backend.sleep(interval)
+            polls += 1
+            current = self.backend.capture(bbox)
+            ratio = self._frame_diff_ratio(baseline, current)
+            if ratio >= threshold:
+                changed = True
+                break
+            if time.monotonic() >= deadline:
+                break
+
+        elapsed_ms = round((time.monotonic() - t0) * 1000, 1)
+        meta = {
+            "ok": True,
+            "changed": changed,
+            "diff_ratio": round(ratio, 4),
+            "polls": polls,
+            "elapsed_ms": elapsed_ms,
+        }
+        if screenshot_after:
+            shot_args = {"format": "jpeg", "max_width": 1024, **(args.get("screenshot_args") or {})}
+            for k in ("monitor", "window", "hwnd", "region"):
+                if k in args and k not in shot_args:
+                    shot_args[k] = args[k]
+            shot = self.screenshot(shot_args)
+            shot_meta = json.loads(shot["content"][-1]["text"])
+            shot["content"][-1]["text"] = json.dumps({**meta, "screenshot": shot_meta}, ensure_ascii=False, indent=2)
+            return shot
+        return _json_result(meta)
+
+    def screen_snapshot(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Single-call fast observe: fast JPEG screenshot + window/cursor state + UI Automation controls."""
+        t0 = time.monotonic()
+        include_ui = _as_bool(args.get("include_ui", True), "include_ui")
+        annotate_ui = _as_bool(args.get("annotate_ui", include_ui), "annotate_ui")
+        shot_args: dict[str, Any] = {
+            "format": str(args.get("format") or "jpeg"),
+            "quality": args.get("quality", 78),
+            "max_width": args.get("max_width", 1024),
+            "grid": args.get("grid", False),
+            "annotate_ui": annotate_ui,
+        }
+        for k in ("monitor", "all_screens", "window", "hwnd", "region"):
+            if k in args:
+                shot_args[k] = args[k]
+        shot = self.screenshot(shot_args)
+        shot_meta = json.loads(shot["content"][-1]["text"])
+
+        cx, cy = self.backend.cursor_pos()
+        fg = next((w.to_dict() for w in self.backend.list_windows() if w.foreground), None)
+        ui_elements = shot_meta.pop("ui_elements", None)
+        if include_ui and ui_elements is None:
+            target_hwnd = self._resolve_target_hwnd(args)
+            tree = self.backend.ui_tree(hwnd=target_hwnd, max_depth=5, max_elements=60, interactive_only=True)
+            ui_elements = list(tree.get("elements") or [])
+
+        combined = {
+            "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+            "cursor": {"x": cx, "y": cy},
+            "foreground_window": fg,
+            "screenshot": shot_meta,
+            **({"ui_elements": ui_elements} if include_ui else {}),
+        }
+        shot["content"][-1]["text"] = json.dumps(combined, ensure_ascii=False, indent=2)
+        return shot
+
+    def action_batch(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Execute a sequence of desktop actions in one MCP call to eliminate per-step LLM round-trips."""
+        actions = args.get("actions")
+        if not isinstance(actions, list) or not actions:
+            raise ComputerError("actions must be a non-empty list of {tool, args} steps.")
+        if len(actions) > MAX_BATCH_ACTIONS:
+            raise ComputerError(f"At most {MAX_BATCH_ACTIONS} actions are allowed per batch.")
+        delay_ms = _as_int(args.get("delay_ms", 40), "delay_ms", lo=0, hi=5000)
+        stop_on_error = _as_bool(args.get("stop_on_error", True), "stop_on_error")
+        screenshot_after = _as_bool(args.get("screenshot_after", False), "screenshot_after")
+
+        t0 = time.monotonic()
+        results: list[dict[str, Any]] = []
+        failed = False
+        for idx, step in enumerate(actions):
+            if not isinstance(step, dict) or not isinstance(step.get("tool"), str):
+                raise ComputerError(f"Action #{idx} must be an object with a 'tool' name.")
+            tool_name = step["tool"].strip()
+            if tool_name == "action_batch":
+                raise ComputerError("Nested action_batch is not allowed.")
+            step_args = step.get("args") if isinstance(step.get("args"), dict) else {}
+            st0 = time.monotonic()
+            try:
+                out = self.call_tool(tool_name, step_args)
+                summary_text = next((p["text"] for p in out.get("content") or [] if p.get("type") == "text"), "{}")
+                try:
+                    parsed = json.loads(summary_text)
+                except ValueError:
+                    parsed = summary_text
+                results.append({
+                    "step": idx, "tool": tool_name, "ok": True,
+                    "ms": round((time.monotonic() - st0) * 1000, 1),
+                    "result": parsed,
+                })
+            except (ComputerError, KeyError) as exc:
+                failed = True
+                results.append({
+                    "step": idx, "tool": tool_name, "ok": False,
+                    "ms": round((time.monotonic() - st0) * 1000, 1),
+                    "error": str(exc),
+                })
+                if stop_on_error:
+                    break
+            if delay_ms > 0 and idx + 1 < len(actions):
+                self.backend.sleep(delay_ms / 1000.0)
+
+        payload: dict[str, Any] = {
+            "ok": not failed,
+            "completed": len(results),
+            "total": len(actions),
+            "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+            "steps": results,
+        }
+        if screenshot_after:
+            shot_args = {"format": "jpeg", "quality": 78, "max_width": 1024, **(args.get("screenshot_args") or {})}
+            shot = self.screenshot(shot_args)
+            payload["screenshot"] = json.loads(shot["content"][-1]["text"])
+            shot["content"][-1]["text"] = json.dumps(payload, ensure_ascii=False, indent=2)
+            return shot
+        return _json_result(payload)
+
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = arguments if isinstance(arguments, dict) else {}
         handlers = {
             "screen_info": self.screen_info,
             "screenshot": self.screenshot,
+            "screen_snapshot": self.screen_snapshot,
+            "action_batch": self.action_batch,
+            "wait_for_change": self.wait_for_change,
             "mouse_move": self.mouse_move,
             "mouse_click": self.mouse_click,
             "mouse_drag": self.mouse_drag,
@@ -2276,6 +2433,80 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "message": {"type": "string"},
             },
             "required": ["message"],
+        },
+    },
+    {
+        "name": "screen_snapshot",
+        "description": (
+            "Fast single-call observe: captures a lightweight JPEG screenshot (with optional Set-of-Mark UI boxes), "
+            "foreground window, cursor position, and interactive UI Automation controls all at once."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "monitor": {"type": "integer"},
+                "window": {"type": "string"},
+                "hwnd": {"type": "integer"},
+                "region": {"type": "object"},
+                "include_ui": {"type": "boolean", "description": "Include UIA interactive controls (default true)."},
+                "annotate_ui": {"type": "boolean", "description": "Overlay numbered UI boxes on screenshot."},
+                "grid": {"type": "boolean"},
+                "max_width": {"type": "integer", "description": "Default 1024 for fast vision inference."},
+                "format": {"type": "string", "enum": ["jpeg", "png"]},
+                "quality": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "action_batch",
+        "description": (
+            "Execute up to 25 GUI actions sequentially in ONE single call (eliminating extra LLM round-trips), "
+            "optionally returning a fast JPEG verification screenshot at the end."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "description": (
+                        "Ordered list of {tool, args} objects, e.g. focus_window -> ui_set_value -> key_press."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string"},
+                            "args": {"type": "object"},
+                        },
+                        "required": ["tool"],
+                    },
+                },
+                "delay_ms": {"type": "integer", "description": "Pause between steps in ms (default 40)."},
+                "stop_on_error": {"type": "boolean", "description": "Stop immediately on first error (default true)."},
+                "screenshot_after": {"type": "boolean", "description": "Return a fast JPEG screenshot after batch."},
+                "screenshot_args": {"type": "object"},
+            },
+            "required": ["actions"],
+        },
+    },
+    {
+        "name": "wait_for_change",
+        "description": (
+            "Smart screen-diff wait: polls rapidly (~80ms) and returns the moment the screen or window changes, "
+            "instead of wasting seconds on a fixed wait()."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "timeout": {"type": "number", "description": "Max seconds to wait (default 5.0, max 30)."},
+                "interval": {"type": "number", "description": "Polling interval in seconds (default 0.08)."},
+                "threshold": {"type": "number", "description": "Changed pixel fraction to trigger (default 0.01)."},
+                "monitor": {"type": "integer"},
+                "window": {"type": "string"},
+                "hwnd": {"type": "integer"},
+                "region": {"type": "object"},
+                "screenshot_after": {"type": "boolean", "description": "Attach fresh JPEG screenshot once changed."},
+                "screenshot_args": {"type": "object"},
+            },
         },
     },
 ]
