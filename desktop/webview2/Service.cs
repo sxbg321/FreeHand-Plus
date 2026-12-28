@@ -31,16 +31,37 @@ internal static class Data
 
     public static Map Read(string file)
     {
-        return File.Exists(file) ? Json().Deserialize<Map>(File.ReadAllText(file)) ?? new Map() : new Map();
+        if (!File.Exists(file)) return new Map();
+        try
+        {
+            string raw = File.ReadAllText(file);
+            if (String.IsNullOrWhiteSpace(raw) || raw.IndexOf('\0') >= 0) throw new ArgumentException();
+            return Json().Deserialize<Map>(raw) ?? new Map();
+        }
+        catch (ArgumentException) { return RecoverCorrupt(file); }
+        catch (InvalidOperationException) { return RecoverCorrupt(file); }
+    }
+
+    private static Map RecoverCorrupt(string file)
+    {
+        // Recover cleanly if power loss or crash left truncated/NUL-byte JSON in desktop state files.
+        try { File.Copy(file, file + ".corrupt", true); File.Delete(file); } catch { }
+        return new Map();
     }
 
     public static void Write(string file, Map data)
     {
         string json = Json().Serialize(data);
-        if (Encoding.UTF8.GetByteCount(json) > 96000000) throw new IOException("Draft backup exceeds 96 MB");
-        File.WriteAllText(file + ".tmp", json);
-        if (File.Exists(file)) File.Replace(file + ".tmp", file, null);
-        else File.Move(file + ".tmp", file);
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        if (bytes.Length > 96000000) throw new IOException("Draft backup exceeds 96 MB");
+        string tmp = file + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(true);
+        }
+        if (File.Exists(file)) File.Replace(tmp, file, null);
+        else File.Move(tmp, file);
     }
 
     // A late acknowledgement must never discard a newer draft for the same conversation.
