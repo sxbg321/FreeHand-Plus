@@ -13,12 +13,13 @@ from pathlib import Path
 
 import pytest
 
+# A real PTY is POSIX; the tests that drive one are skipped on Windows, where the pseudo console has tests of its own.
+fcntl = pytest.importorskip("fcntl")
+termios = pytest.importorskip("termios")
+
 
 class Pty:
     def __init__(self, args: list[str], cwd: Path, env: dict[str, str], cols: int = 100, rows: int = 30) -> None:
-        fcntl = pytest.importorskip("fcntl", reason="Requires a POSIX pseudo-terminal")
-        import termios
-
         master, slave = os.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.master = master

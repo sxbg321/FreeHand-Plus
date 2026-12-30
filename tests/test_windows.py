@@ -173,10 +173,7 @@ def test_windows_clipboard_image_reads_png_via_powershell(monkeypatch):
     def fake_run(argv, **kwargs):
         seen.append(argv)
         assert "-STA" in argv
-        script = argv[-1]
-        # Extract the temporary output path from $img.Save('<path>', ...)
-        start = script.index("$img.Save('") + len("$img.Save('")
-        out_path = script[start:script.index("'", start)]
+        out_path = kwargs["env"]["FREEHAND_CLIP_PNG"]
         with open(out_path, "wb") as f:
             f.write(png_stub)
         return subprocess.CompletedProcess(argv, 0)

@@ -40,9 +40,11 @@ function installerNames(version, platform, arch, packageType) {
   if (platform === "darwin" && arch === "arm64") return [`Freehand-${version}-arm64.dmg`];
   if (platform === "darwin" && arch === "x64") return [`Freehand-${version}.dmg`];
   if (platform === "win32" && arch === "x64") {
-    if (packageType === "nsis") return [`Freehand-Setup-${version}.exe`, `Freehand-${version}-x64.exe`];
-    return [`FreeHand-Plus-${version}-win-x64.zip`, `Freehand-Windows-${version}-x64.zip`,
-      `Freehand-${version}-win-x64.zip`, `Freehand-Setup-${version}.exe`];
+    if (packageType === "portable") {
+      return [`FreeHand-Plus-${version}-win-x64.zip`, `Freehand-Windows-${version}-x64.zip`,
+        `Freehand-${version}-win-x64.zip`, `Freehand-Setup-${version}.exe`];
+    }
+    return [`Freehand-Setup-${version}.exe`, `Freehand-${version}-x64.exe`];
   }
   if (platform === "linux" && arch === "x64") {
     if (packageType === "deb") return [`freehand-desktop_${version}_amd64.deb`];
@@ -171,9 +173,16 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
         `当前已是 ${channel} 通道的最新版本（${currentVersion}）。`) };
     }
     const winAuto = platform === "win32" && packageType === "nsis";
+    if (platform === "win32" && !winAuto) {
+      if (!installerURL(release, platform, arch, packageType)) {
+        return { message: t("No matching Windows installer is available. Update local builds from source.",
+          "没有找到匹配的 Windows 安装包，请从源码或发布页手动更新。") };
+      }
+      return manual(release, t("Windows updates require manual installation.",
+        "Windows 便携版更新需要手动下载并解压替换。"));
+    }
     if ((platform === "darwin" && !macSigned)
       || (platform === "linux" && !["AppImage", "deb"].includes(packageType))
-      || (platform === "win32" && !winAuto)
       || !installerNames(release.tag_name.slice(1), platform, arch, packageType).length) {
       return manual(release, platform === "darwin"
         ? t("This Mac build cannot install updates in place: a Developer ID signature is required.",

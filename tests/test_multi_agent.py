@@ -64,8 +64,8 @@ def test_multi_agent_parallel_broadcast_and_synthesize(tmp_path):
         user_msgs = [m["content"] for m in last_req["messages"] if m["role"] == "user"]
         assert "方案A：使用哈希索引加速查询。" in user_msgs[-1]
         assert "方案B：使用缓存与批量预取降低延迟。" in user_msgs[-1]
-        # Runtime still exposes only the single bash tool (no sub-agent tool added).
-        assert [t["function"]["name"] for t in last_req["tools"]] == ["bash"]
+        # Runtime still exposes only the built-in Freehand tools (no sub-agent tool added).
+        assert [t["function"]["name"] for t in last_req["tools"]] == ["bash", "request_user_input"]
     finally:
         client.close()
         model.close()

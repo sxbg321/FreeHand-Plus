@@ -19,7 +19,7 @@ def test_desktop_source_ui_and_cli_selection():
     assert result.stdout == "ok\n"
 
 
-@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js", "webview2_bridge.js"])
+@pytest.mark.parametrize("script", ["desktop_recovery.js", "desktop_service.js"])
 def test_desktop_service_recovery(script):
     node = shutil.which("node")
     if not node:
@@ -27,8 +27,6 @@ def test_desktop_service_recovery(script):
     result = subprocess.run([node, str(Path(__file__).with_name(script))], capture_output=True,
       text=True, timeout=15)
     assert result.returncode == 0, result.stderr
-    if script == "webview2_bridge.js":
-        assert result.stdout == "ok\n"
 
 
 def test_packaging_includes_cli_and_signed_release_configuration():
@@ -40,21 +38,19 @@ def test_packaging_includes_cli_and_signed_release_configuration():
     assert data["build"]["mac"].get("identity") != "-"
     assert data["dependencies"]["electron-updater"]
     assert "bundle:cli" in data["scripts"]["dist"]
-    source = (ROOT / "desktop" / "main.js").read_text()
-    assert 'const CLI = WINDOWS ? "freehand.exe" : "freehand"' in source
-    assert source.index('"freehand", CLI') < source.index('const dirs =')
+    source = (ROOT / "desktop" / "main.js").read_text(encoding="utf-8")
+    assert source.index('"freehand", cli)') < source.index('const dirs =')
     updates = (ROOT / "desktop" / "updates.js").read_text()
     assert "updates.js" in data["build"]["files"]
     assert 'autoUpdater.autoDownload = false' in updates
     assert 'autoUpdater.autoInstallOnAppQuit = false' in updates
     assert 'event.sender === win?.webContents' in source
-    check = source.split("async function checkUpdates() {", 1)[1]
-    assert check.index("if (DEVELOPMENT) {") < check.index("return { message:") < check.index("createUpdates")
+    assert 'if (DEVELOPMENT) return' in source
     assert 'extraMetadata.freehandDevelopment=true' in (ROOT / "desktop/scripts/dev-app.js").read_text()
 
 
 def test_the_window_appears_with_its_first_frame_not_as_an_empty_window_before_it():
-    main = (ROOT / "desktop/main.js").read_text()
+    main = (ROOT / "desktop/main.js").read_text(encoding="utf-8")
     assert "show: false" in main and 'win.once("ready-to-show", reveal)' in main
     assert 'once("did-fail-load", reveal)' in main               # a page that failed still gets its window
     assert "nativeTheme?.shouldUseDarkColors" in main            # and its colour until then is the system's

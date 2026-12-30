@@ -5,6 +5,8 @@ import pytest
 
 from freehand import terminals
 
+fcntl = pytest.importorskip("fcntl")           # the PTY of POSIX; Windows has a pseudo console, see test_osutil
+
 
 @pytest.mark.parametrize("step", ["blocking", "size"])
 def test_failed_terminal_setup_closes_both_pty_descriptors(tmp_path, monkeypatch, step):
