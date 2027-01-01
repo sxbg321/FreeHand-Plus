@@ -399,6 +399,14 @@ async function saveWindowDrafts() {
   if (saved !== true) throw new Error("Drafts were not saved");
 }
 
+function busyDetails(health, zh) {
+  const parts = [];
+  if (health?.active_sessions > 0) parts.push(zh ? `${health.active_sessions} 个运行中的对话` : `${health.active_sessions} active conversation(s)`);
+  if (health?.active_teams > 0) parts.push(zh ? `${health.active_teams} 个多智能体任务` : `${health.active_teams} multi-agent run(s)`);
+  if (health?.active_terminals > 0) parts.push(zh ? `${health.active_terminals} 个运行中的内置终端` : `${health.active_terminals} integrated terminal(s)`);
+  return parts.length ? parts.join(zh ? "、" : ", ") : (zh ? "正在运行的任务或内置终端" : "running tasks or integrated terminals");
+}
+
 async function quitFreehand() {
   if (!win || quittingFully || applyingUpdate) return;
   const zh = chinese();
@@ -406,20 +414,46 @@ async function quitFreehand() {
   quittingFully = true;
   win.setEnabled(false);
   let message = zh ? "无法连接本机服务，请稍后重试。" : "Could not reach the local service. Try again shortly.";
+  let busyHealth = null;
   try {
     const health = await callService("/api/ping");
-    message = zh ? "请先结束正在运行的任务并关闭内置终端，再完全退出 Freehand。"
-      : "Finish running tasks and close integrated terminals before quitting Freehand.";
-    if (health.busy !== false) throw new Error("Service busy");
+    if (health.busy !== false) {
+      busyHealth = health;
+      throw new Error("Service busy");
+    }
     message = zh ? "未能保存草稿，请检查草稿后重试。" : "Could not save drafts. Check your drafts and try again.";
     await saveWindowDrafts();
     message = zh ? "本机服务未能停止。请检查是否有任务或终端正在运行。"
       : "Could not stop the local service. Check for running tasks or terminals.";
-    await callService("/api/shutdown", { only_if_idle: true });
+    try {
+      await callService("/api/shutdown", { only_if_idle: true });
+    } catch (error) {
+      busyHealth = health;
+      throw error;
+    }
   } catch {
     win.setEnabled(true);
     showWindow();
-    await dialog.showMessageBox(win, { type: "warning", title: "Freehand", message });
+    if (busyHealth) {
+      const details = busyDetails(busyHealth, zh);
+      const prompt = zh
+        ? `当前仍有正在运行的任务（${details}）。\n\n是否强制停止所有任务并立即退出 Freehand？`
+        : `Active work is still running (${details}).\n\nForce stop all running tasks and quit Freehand now?`;
+      const answer = await dialog.showMessageBox(win, {
+        type: "warning", title: "Freehand", message: prompt,
+        buttons: [zh ? "取消" : "Cancel", zh ? "强制退出" : "Force quit"],
+        defaultId: 0, cancelId: 0,
+      });
+      if (answer?.response === 1) {
+        try { await saveWindowDrafts(); } catch { /* best-effort before forced exit */ }
+        try { await callService("/api/shutdown", { force: true }); } catch { /* server may exit mid-response */ }
+        try { await backgroundUpdates?.apply({ serviceStopped: true }); }
+        finally { app.quit(); }
+        return;
+      }
+    } else {
+      await dialog.showMessageBox(win, { type: "warning", title: "Freehand", message });
+    }
     quittingFully = false;
     return;
   }
@@ -463,8 +497,7 @@ function createWindow(url) {
     trayController?.setUnseen(0);
     if (process.platform === "win32") {
       if (unseenTurns) win.setIcon(ICON);
-    }
-    win.flashFrame(false);
+    } else win.flashFrame(false);
     unseenTurns = 0;
   });
   win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {

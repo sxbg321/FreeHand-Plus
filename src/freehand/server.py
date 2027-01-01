@@ -386,9 +386,19 @@ class Hub:
             return path[len(scope):].split("/", 1)[0] in TICKET_ROUTES
         return False
 
-    def busy(self) -> bool:
+    def busy_count(self) -> int:
         with self.lock:
-            return any(c.busy for c in self.controllers.values())
+            return sum(1 for c in self.controllers.values() if c.busy)
+
+    def busy(self) -> bool:
+        return self.busy_count() > 0 or self.workbench.multi_agent.active_count() > 0
+
+    def interrupt_all(self) -> None:
+        self.workbench.close()
+        with self.lock:
+            controllers = list(self.controllers.values())
+        for c in controllers:
+            c.interrupt()
 
     def idle_for(self) -> float:
         """How long nothing has run and no page has been open (0 while either)."""
@@ -1144,8 +1154,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, body, "application/pdf", {"Content-Disposition": "inline",
                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
+            active_sessions = hub.busy_count()
+            active_teams = hub.workbench.multi_agent.active_count()
+            active_terminals = hub.workbench.terminals_running_count()
+            busy = bool(active_sessions or active_teams or active_terminals or hub.workbench.terminals_running())
             self.json({"build": hub.build, "version": __version__,
-                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
+                       "busy": busy,
+                       "active_sessions": active_sessions,
+                       "active_teams": active_teams,
+                       "active_terminals": active_terminals,
+                       "pid": os.getpid()})
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
@@ -1419,10 +1437,13 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "shutdown"]:
             if hub.on_shutdown is None:
                 raise ApiError(404, "Not found.")
-            if hub.busy() or (data.get("only_if_idle") and hub.workbench.terminals_running()):
+            force = data.get("force") is True
+            if not force and (hub.busy() or (data.get("only_if_idle") and hub.workbench.terminals_running())):
                 raise ApiError(409, "Something is running here.")
+            if force:
+                hub.interrupt_all()
             hub.on_shutdown()
-            return {"ok": True}
+            return {"ok": True, **({"forced": True} if force else {})}
         if parts == ["api", "trust"]:
             folder = hub.folder(data.get("cwd"))
             session.set_trust(folder, bool(data.get("trusted")))

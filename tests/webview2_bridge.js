@@ -57,6 +57,10 @@ async function check() {
   const restart = bridge.restartService();
   deliver({ id: calls.at(-1).id, error: "Service is busy" });
   await assert.rejects(restart, /Service is busy/);
+  const quit = bridge.quitFreehand();
+  assert.equal(calls.at(-1).method, "quitFreehand");
+  deliver({ id: calls.at(-1).id, value: null });
+  await quit;
   const received = [];
   bridge.onCommand((cmd, arg) => received.push([cmd, arg]));
   deliver({ command: "session", value: "example" });

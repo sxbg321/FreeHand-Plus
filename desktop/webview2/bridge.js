@@ -44,6 +44,7 @@
     getDesktopPrefs: () => call("getDesktopPrefs"),
     setDesktopPrefs: patch => call("setDesktopPrefs", patch),
     checkUpdates: () => call("checkUpdates"),
+    quitFreehand: () => call("quitFreehand"),
     restartService: async () => {
       if (window.freehandStorage && !await window.freehandStorage.flush()) throw new Error("Save drafts first");
       return call("restartService");

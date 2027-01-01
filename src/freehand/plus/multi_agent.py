@@ -488,6 +488,16 @@ class Coordinator:
         threading.Thread(target=runner, daemon=True, name=f"ma-{run_id}").start()
         return {"ok": True, "run": run}
 
+    def active_count(self) -> int:
+        with self._lock:
+            return len(self._stops)
+
+    def stop_all(self) -> None:
+        with self._lock:
+            events = list(self._stops.values())
+        for ev in events:
+            ev.set()
+
     def stop_run(self, tid: str) -> dict[str, Any]:
         with self._lock:
             ev = self._stops.get(tid)

@@ -91,6 +91,30 @@ def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
     assert stopped == [True]
 
 
+def test_ping_reports_active_work_and_force_shutdown_stops_everything(client, monkeypatch):
+    stopped, interrupted = [], []
+    client.hub.on_shutdown = lambda: stopped.append(True)
+    monkeypatch.setattr(client.hub, "busy_count", lambda: 2)
+    monkeypatch.setattr(client.hub.workbench.multi_agent, "active_count", lambda: 1)
+    monkeypatch.setattr(client.hub.workbench, "terminals_running_count", lambda: 3)
+    monkeypatch.setattr(client.hub, "interrupt_all", lambda: interrupted.append(True))
+
+    status, ping = client.request("/api/ping")
+    assert status == 200
+    assert ping["busy"] is True
+    assert ping["active_sessions"] == 2
+    assert ping["active_teams"] == 1
+    assert ping["active_terminals"] == 3
+
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert client.request("/api/shutdown", {})[0] == 409
+    assert not stopped and not interrupted
+
+    code, forced = client.request("/api/shutdown", {"force": True})
+    assert code == 200 and forced == {"ok": True, "forced": True}
+    assert interrupted == [True] and stopped == [True]
+
+
 @pytest.fixture()
 def project(tmp_path):
     """A folder of its own to work in, so what a turn changes is only what the test made it change."""

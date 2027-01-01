@@ -70,17 +70,18 @@ const screen = {
 };
 
 const app = {
-  isPackaged: true, getPath: () => "/unused",
+  isPackaged: true, getPath: () => "/unused", getVersion: () => "0.2.2", setAppUserModelId() {}, setPath() {},
   requestSingleInstanceLock: () => false, getLocale: () => "en-US", quit() { quits++; },
   ...(platform === "darwin" ? { dock: { setBadge: (value) => badges.push(value) } } : {}),
 };
+let dialogResponse = 0;
 const context = vm.createContext({
   __dirname: root, URL, process: { env: {}, platform },
   require(name) {
     if (name === "electron") return {
       app, BrowserWindow: FakeWindow, screen, Tray: FakeTray,
       Menu: { buildFromTemplate: (items) => items },
-      dialog: { showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return { response: 0 }; } },
+      dialog: { showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return { response: dialogResponse }; } },
       nativeImage: {
         createFromPath: (file) => ({ resize: () => ({ toDataURL: () => file }) }),
         createFromDataURL: (url) => url,
@@ -88,7 +89,7 @@ const context = vm.createContext({
       ipcMain: { on: (channel, handler) => listeners.set(channel, handler),
                  handle: (channel, handler) => handlers.set(channel, handler) },
     };
-    if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
+    if (name === "node:fs") return { mkdirSync() {}, readFileSync() { throw new Error("No saved state"); } };
     if (name === "node:path" || name === "node:os") return require(name);
     if (name === "./package.json") return {};
     if (name === "./recovery") return {};
@@ -96,6 +97,11 @@ const context = vm.createContext({
       spawn() { throw new Error("Must not start a service"); },
     };
     if (name === "./notice") return require(path.join(root, "notice.js"));
+    if (name === "./tray") return {
+      createTray: () => ({ init() {}, refresh() {}, notifyMinimized() {}, destroy() {} }),
+      createGlobalToggle: () => ({ apply() {}, clear() {} }),
+      GLOBAL_TOGGLE_PRESETS: [],
+    };
     throw new Error(`Unexpected dependency: ${name}`);
   },
 });
@@ -303,6 +309,21 @@ if (platform === "win32") {
   await Promise.all([desktop.quitFreehand(), tray.menu.at(-1).click()]);
   assert.deepEqual(calls, ["/api/ping", "save", "/api/shutdown"]);
   assert.equal(quits, 1);
+  // Choosing Force quit (response 1) while busy sends { force: true } and quits immediately.
+  vm.runInContext("quittingFully = false", context);
+  busy = true; dialogResponse = 1; calls.length = 0;
+  let forceBody = null;
+  context.service = async (route, data) => {
+    calls.push(route);
+    if (route === "/api/ping") return { busy: true, active_sessions: 1, active_terminals: 1 };
+    forceBody = data;
+    return { ok: true, forced: true };
+  };
+  vm.runInContext("callService = service", context);
+  await desktop.quitFreehand();
+  assert.deepEqual(calls, ["/api/ping", "save", "/api/shutdown"]);
+  assert.equal(forceBody?.force, true);
+  assert.equal(quits, 2);
   app.isQuitting = true;
   window.emit("close", { preventDefault() { prevented++; } });
   assert.equal(prevented, 1, "real quit must not hide again");

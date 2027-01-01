@@ -29,7 +29,7 @@ internal sealed partial class Host : Form
     private Service service = new Service();
     private CoreWebView2 Core { get { return browser.CoreWebView2; } }
     private string injection;
-    private bool closing, connecting, checking, testingRestart;
+    private bool closing, quitting, connecting, checking, testingRestart;
     private int misses;
     private string Folder { get { return Directory.Exists(prefs.Text("folder")) ? prefs.Text("folder") : null; } }
     private string Tr(string en, string zh) { return prefs.Text("language", "zh") == "zh" ? zh : en; }
@@ -85,11 +85,20 @@ internal sealed partial class Host : Form
         Controls.Add(loading);
         Shown += async (s, e) => await Startup();
         FormClosing += (s, e) => {
-            if (!closing && e.CloseReason == CloseReason.UserClosing && tray.Visible
-                && prefs.Flag("minimizeToTray", true))
+            if (closing) return;
+            if (e.CloseReason == CloseReason.UserClosing)
             {
-                e.Cancel = true;
-                Hide();
+                if (tray.Visible && prefs.Flag("minimizeToTray", true))
+                {
+                    e.Cancel = true;
+                    Hide();
+                    return;
+                }
+                if (Smoke == null)
+                {
+                    e.Cancel = true;
+                    var _ = RequestQuit();
+                }
             }
         };
         VisibleChanged += (s, e) => { if (!Visible) CancelVoice(true); };

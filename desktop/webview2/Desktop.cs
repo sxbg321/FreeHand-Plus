@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -30,6 +32,98 @@ internal sealed partial class Host
     {
         closing = true;
         Close();
+    }
+
+    private string BusySummary(Map status)
+    {
+        int sessions = status != null ? status.Count("active_sessions") : 0;
+        int teams = status != null ? status.Count("active_teams") : 0;
+        int terminals = status != null ? status.Count("active_terminals") : 0;
+        var parts = new List<string>();
+        if (sessions > 0) parts.Add(Tr(sessions + " active conversation(s)", sessions + " 个运行中的对话"));
+        if (teams > 0) parts.Add(Tr(teams + " multi-agent run(s)", teams + " 个多智能体任务"));
+        if (terminals > 0) parts.Add(Tr(terminals + " integrated terminal(s)", terminals + " 个运行中的内置终端"));
+        return parts.Count > 0 ? String.Join(Tr(", ", "、"), parts) : Tr("running tasks", "正在运行的任务");
+    }
+
+    private async Task FlushDraftsBeforeQuit()
+    {
+        if (Core == null || !service.Trusted(Core.Source)) return;
+        try
+        {
+            var flush = Core.ExecuteScriptAsync(
+                "(async () => { try { if (typeof keepDraft === 'function') keepDraft(); "
+                + "if (typeof saveDrafts === 'function') saveDrafts(); "
+                + "if (window.freehandStorage && window.freehandStorage.flush) await window.freehandStorage.flush(); "
+                + "} catch {} return true; })()");
+            await Task.WhenAny(flush, Task.Delay(1500));
+        }
+        catch { }
+    }
+
+    private async Task RequestQuit()
+    {
+        if (closing || quitting) return;
+        if (Smoke != null || service.Address == null) { Quit(); return; }
+        quitting = true;
+        try
+        {
+            await FlushDraftsBeforeQuit();
+            Map status;
+            try { status = await service.Call("/api/ping"); }
+            catch { Quit(); return; }
+            bool busy = status.Flag("busy");
+            if (!busy)
+            {
+                bool stopped = false;
+                try
+                {
+                    await service.Call("/api/shutdown", new { only_if_idle = true });
+                    stopped = true;
+                }
+                catch (ServiceStatusException ex)
+                {
+                    if (ex.StatusCode == HttpStatusCode.Conflict) busy = true;
+                    else stopped = true;
+                }
+                catch
+                {
+                    // The server can drop the connection right as it shuts down.
+                    stopped = true;
+                }
+                if (stopped)
+                {
+                    await service.WaitExit(1500);
+                    Quit();
+                    return;
+                }
+                try { status = await service.Call("/api/ping"); }
+                catch { }
+            }
+            if (busy)
+            {
+                Reveal();
+                string details = BusySummary(status);
+                string message = Tr(
+                    "Active work is still running (" + details + ").\n\n"
+                    + "Force stop all running tasks and quit FreeHand Plus now?\n"
+                    + "Choose No to cancel and keep running.",
+                    "当前仍有正在运行的任务（" + details + "）。\n\n"
+                    + "是否强制停止所有任务并立即退出 FreeHand Plus？\n"
+                    + "选择“否”将取消退出，保留当前任务继续运行。");
+                if (MessageBox.Show(this, message, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                try { await service.Call("/api/shutdown", new { force = true }); }
+                catch { }
+                await service.WaitExit(2000);
+                Quit();
+            }
+        }
+        finally
+        {
+            if (!closing) quitting = false;
+        }
     }
 
     private void Reveal()
@@ -73,7 +167,7 @@ internal sealed partial class Host
                 if (!closing && result != "") MessageBox.Show(this, result, Text);
             });
             items.Add(new ToolStripSeparator());
-            items.Add(Tr("Quit", "退出"), null, (a, b) => Quit());
+            items.Add(Tr("Quit", "退出"), null, async (a, b) => await RequestQuit());
         };
         tray.Visible = true;
         ApplyHotkey();
@@ -189,6 +283,7 @@ internal sealed partial class Host
                             if (dialog.ShowDialog(this) == DialogResult.OK) result = dialog.FileName;
                         break;
                     case "restartService": await Connect(true); break;
+                    case "quitFreehand": var _ = RequestQuit(); break;
                     case "checkUpdates": result = new { message = await CheckUpdates(true) }; break;
                     case "saveUIState":
                     case "ackUIState":

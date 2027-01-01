@@ -1014,9 +1014,13 @@ class Workbench:
             return {"output": out}
         raise WorkbenchError("Not found.", 404)
 
+    def terminals_running_count(self) -> int:
+        return sum(1 for t in list(self.terminals.values()) if t.running)
+
     def terminals_running(self) -> bool:
-        return any(t.running for t in list(self.terminals.values()))
+        return self.terminals_running_count() > 0
 
     def close(self) -> None:
+        self.multi_agent.stop_all()
         for term in list(self.terminals.values()):
             term.close()

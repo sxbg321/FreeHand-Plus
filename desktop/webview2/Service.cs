@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -27,6 +28,14 @@ internal static class Data
     {
         object value;
         return data.TryGetValue(key, out value) && value is bool ? (bool)value : fallback;
+    }
+
+    public static int Count(this Map data, string key)
+    {
+        object value;
+        if (data == null || !data.TryGetValue(key, out value) || value == null) return 0;
+        try { return Convert.ToInt32(value); }
+        catch { return 0; }
     }
 
     public static Map Read(string file)
@@ -96,6 +105,12 @@ internal static class Data
     }
 }
 
+internal sealed class ServiceStatusException : HttpRequestException
+{
+    public HttpStatusCode StatusCode { get; private set; }
+    public ServiceStatusException(HttpStatusCode status) : base("HTTP " + (int)status) { StatusCode = status; }
+}
+
 internal sealed class Service
 {
     private static readonly HttpClient Client = new HttpClient(new HttpClientHandler {
@@ -161,9 +176,22 @@ internal sealed class Service
                                                                   "application/json");
             using (var response = await Client.SendAsync(request))
             {
-                response.EnsureSuccessStatusCode();
+                if (!response.IsSuccessStatusCode) throw new ServiceStatusException(response.StatusCode);
                 return Data.Json().Deserialize<Map>(await response.Content.ReadAsStringAsync());
             }
+        }
+    }
+
+    public async Task WaitExit(int timeoutMs)
+    {
+        if (Address == null) return;
+        int waited = 0;
+        while (waited < timeoutMs)
+        {
+            try { await Call("/api/ping"); }
+            catch { return; }
+            await Task.Delay(100);
+            waited += 100;
         }
     }
 }

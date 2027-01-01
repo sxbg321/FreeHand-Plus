@@ -190,6 +190,7 @@ def serve(cwd: Path) -> int:
     try:
         httpd.serve_forever()
     finally:
+        hub.workbench.close()
         for c in list(hub.controllers.values()):         # stop what is running so every transcript is left closed
             c.interrupt()
         for c in list(hub.controllers.values()):
